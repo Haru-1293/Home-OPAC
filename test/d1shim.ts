@@ -1,6 +1,6 @@
 // node:sqlite を D1Database 互換の最小インタフェースで包む(統合テスト用)
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 class Stmt {
@@ -15,7 +15,7 @@ class Stmt {
 export function makeDb() {
   const raw = new DatabaseSync(':memory:');
   raw.exec('PRAGMA foreign_keys = ON;');
-  raw.exec(readFileSync(join(process.cwd(), 'migrations/0001_init.sql'), 'utf8'));
+  for (const f of readdirSync(join(process.cwd(), 'migrations')).filter((x) => x.endsWith('.sql')).sort()) raw.exec(readFileSync(join(process.cwd(), 'migrations', f), 'utf8'));
   const db = {
     prepare: (sql: string) => new Stmt(raw, sql),
     // D1のbatchはトランザクション。失敗時はロールバック

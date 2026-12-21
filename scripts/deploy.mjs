@@ -25,13 +25,15 @@ function lookupDbId() {
   return r.status === 0 ? findDbId(r.stdout, d1Name) : null;
 }
 
-const { vars, secrets, missingSecrets } = collect(process.env);
+const { vars, secrets } = collect(process.env);
 const template = readFileSync('wrangler.toml', 'utf8');
 const write = (d1Id) => writeFileSync(GENERATED, render(template, { vars, d1Id, d1Name, workerName }));
 
 console.log('▶ 注入する変数(wrangler.toml [vars]):', Object.keys(vars).join(', '));
 console.log('▶ 注入するシークレット(--secrets-file):', Object.keys(secrets).join(', ') || '(なし)');
-if (missingSecrets.length) console.warn(`⚠ 未設定のシークレット: ${missingSecrets.join(', ')} — Worker に設定済みの既存値はそのまま維持されます(初回デプロイなら必ずビルド変数に設定してください)`);
+if (!secrets.SECRET_KEY) console.warn('⚠ SECRET_KEY が未設定: Worker に設定済みの値があれば維持されます(初回デプロイなら必ずビルド変数に設定してください。変更すると保存済みのメール送信アカウントを復号できなくなります)');
+const googleOk = vars.GOOGLE_CLIENT_ID && secrets.GOOGLE_CLIENT_SECRET, msOk = vars.MS_CLIENT_ID && secrets.MS_CLIENT_SECRET;
+if (!googleOk && !msOk) console.warn('⚠ Google / Microsoft のOAuthクライアント(ID+シークレット)がどちらもビルド変数にありません。初回の管理者ログインにはどちらか一方が必要です(パスキーは先にログインしてから追加します)');
 if (!vars.PUBLIC_BASE_URL) console.warn('⚠ PUBLIC_BASE_URL 未設定: 招待メールのURLは受信リクエストのオリジンから生成されます');
 
 const migrate = () => wrangler(['d1', 'migrations', 'apply', 'DB', '--remote', '-c', GENERATED]);

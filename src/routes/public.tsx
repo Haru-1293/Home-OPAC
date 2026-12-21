@@ -205,8 +205,9 @@ pub.get('/login', async (c) => {
         {provs.length === 0 && <p class="flash err">ログイン方法が未設定です(管理者はGOOGLE_CLIENT_ID等のシークレットを設定してください)。</p>}
         {provs.map((p) => <a class="primary" data-provider={p.id} href={`/auth/start/${p.id}?return=${encodeURIComponent(ret)}${invite ? '&invite=' + encodeURIComponent(invite) : ''}`}>{p.label}でログイン</a>)}
       </div>
+      <div class="row sans" style="margin-top:14px"><button type="button" class="secondary" id="pkLogin" data-return={ret} hidden>パスキーでログイン</button><span id="pkMsg" class="muted" role="status"></span></div>
       <p class="notice">登録方式: {mode === 'invite' ? '招待制(招待コードが必要です)' : mode === 'approval' ? '管理者承認制(登録後、管理者の承認が必要です)' : '公開登録'}</p>
-    </Page>), ['/login.js']);
+    </Page>), ['/login.js', '/passkey.js']);
 });
 pub.get('/auth/start/:provider', async (c) => {
   const p = c.req.param('provider') as ProviderId;

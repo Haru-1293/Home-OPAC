@@ -33,14 +33,14 @@ GitHub リポジトリを Workers Builds に接続すると、`main` への push
 
 1. Cloudflare ダッシュボード → Workers & Pages → Create → Import a repository で `Haru-1293/home-opac` を選択。
 2. **Settings → Build** で次のとおり設定。
-   - ビルドコマンド: (空欄)
+   - **ビルドコマンド: (空欄でOK)** — TypeScriptのビルドは `wrangler deploy` が内部で行うため不要です。ルートディレクトリも `/` のままで構いません
    - **デプロイコマンド: `npm run deploy`** ← 既定の `npx wrangler deploy` のままにしないでください(変数・シークレット・D1が反映されません)
 3. **Settings → Build → Variables and secrets** に下表を登録(シークレットは「Secret」にチェック)。
 
 | 名前 | 種別 | 注入先 | 説明 |
 | --- | --- | --- | --- |
 | `SECRET_KEY` | Secret | Worker のシークレット | メール資格情報の暗号化鍵(16文字以上のランダム値)。**初回は必須。変更すると保存済みの送信アカウントが復号できなくなります** |
-| `GOOGLE_CLIENT_ID` | 変数 | `[vars]` | Google OIDC |
+| `GOOGLE_CLIENT_ID` | 変数 | `[vars]` | Google OIDC(初回の管理者ログインにGoogleかMicrosoftのどちらかは必須) |
 | `GOOGLE_CLIENT_SECRET` | Secret | Worker のシークレット | |
 | `MS_CLIENT_ID` | 変数 | `[vars]` | Microsoft OIDC |
 | `MS_CLIENT_SECRET` | Secret | Worker のシークレット | |
@@ -61,6 +61,16 @@ GitHub リポジトリを Workers Builds に接続すると、`main` への push
 - 手元での確認: `npm run deploy:dry`(環境変数を設定して実行すると、注入される変数名と生成設定を確認できます。実際にはデプロイしません)。
 - ローカル開発は従来どおり `.dev.vars` を使用します(`npm run db:migrate:local && npm run dev`)。
 
+## パスキー(サイト独自)
+
+Google / Microsoft でログインしたあと、マイライブラリの「利用者設定 → パスキー」から端末のパスキー(指紋・顔・PIN)を追加できます。以降はログイン画面の「パスキーでログイン」だけでログインできます(ユーザー名の入力は不要)。
+
+- WebAuthn(`@simplewebauthn/server`)。ユーザー確認(UV)必須・常駐鍵(discoverable)必須・アテステーションなし。チャレンジは5分・1回限り。署名カウンタが巻き戻った場合は複製の疑いとして拒否。
+- パスキーは**ドメイン(RP ID)に紐づきます**。`PUBLIC_BASE_URL`(未設定なら受信ホスト名)を変更すると既存のパスキーは使えなくなるため、**ドメインを確定させてから登録**してください。
+- 停止中・承認待ちの利用者はパスキーでもログインできません。管理者招待の承諾にはIdPのメール検証が必要なため、パスキーでは行えません。
+- 最後のログイン手段(連携アカウントとパスキーの合計が1つ)は削除・解除できません。
+- 動作確認: `test/e2e/passkey.e2e.cjs`(Chromiumの仮想認証器。`wrangler dev --local` と事前のDB投入が必要)。
+
 ## 構成
 
 ```
@@ -69,9 +79,9 @@ scripts/deploy.mjs    ビルド変数→wrangler設定生成・D1マイグレー
 src/middleware.ts     セッション・CSRF・CSP・権限
 src/routes/           public(OPAC・ログイン) / member(マイライブラリ) / admin, admin2(管理)
 src/lib/              auth, circulation, books, mail, notify, code128, qr, isbn, csv, crypto ...
-migrations/0001_init.sql
+migrations/             0001_init.sql, 0002_passkeys.sql
 public/               style.css, scanner.js(連続読み取り), 管理画面用JS, jsQR
-test/                 単体・統合テスト(node:sqlite で D1 互換 shim を使い実 SQL を検証)
+test/                 単体・統合テスト(+ e2e/ パスキーE2E)(node:sqlite で D1 互換 shim を使い実 SQL を検証)
 ```
 
 ## 設計メモ(仕様の未確定事項に対する現状の判断)
@@ -88,4 +98,4 @@ test/                 単体・統合テスト(node:sqlite で D1 互換 shim �
 
 実施済み: `tsc --noEmit`、`vitest`(ISBN・Code 128・CSV・暗号、貸出/返却/予約/延長・棚・検索の SQL 統合テスト 37 件)、`wrangler deploy --dry-run`、wrangler local での主要画面・API の手動確認。
 
-**未確認(実環境での確認が必要)**: Workers Builds 上での実デプロイ(D1の自動作成、`--secrets-file`、ビルドトークンの権限)、Google / Microsoft ログインと管理者招待の実フロー、外部書誌 API・書影の実取得、メール送信(SMTP / Gmail / Graph)、カメラによる QR 読み取りの実機動作、Code 128 の HID リーダー実機読み取り、印刷レイアウトの実寸、Cloudflare 本番環境での D1 の動作と無料枠の制限。
+**未確認(実環境での確認が必要)**: 実機(iPhone/Android/Windows Hello等)でのパスキー、Workers Builds 上での実デプロイ(D1の自動作成、`--secrets-file`、ビルドトークンの権限)、Google / Microsoft ログインと管理者招待の実フロー、外部書誌 API・書影の実取得、メール送信(SMTP / Gmail / Graph)、カメラによる QR 読み取りの実機動作、Code 128 の HID リーダー実機読み取り、印刷レイアウトの実寸、Cloudflare 本番環境での D1 の動作と無料枠の制限。

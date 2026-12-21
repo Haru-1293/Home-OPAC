@@ -12,6 +12,7 @@ import { lookupIsbn } from '../lib/books';
 import { normalizeIsbn } from '../lib/isbn';
 import { uuid } from '../lib/crypto';
 import { upsertManifestation } from '../lib/catalog';
+import { loginMethodCount } from '../lib/passkey';
 
 export const member = new Hono<AppEnv>();
 member.use('/my-library/*', requireUser); member.use('/my-library', requireUser);
@@ -24,13 +25,14 @@ member.get('/my-library', async (c) => {
   const resv = (await db.prepare(`SELECT r.id,r.status,m.title,m.id mid,(SELECT COUNT(*) FROM reservations x WHERE x.manifestation_id=r.manifestation_id AND x.status IN ('waiting','ready') AND x.created_at<=r.created_at AND x.id<>r.id) ahead FROM reservations r JOIN manifestations m ON m.id=r.manifestation_id WHERE r.user_id=? AND r.status IN ('waiting','ready') ORDER BY r.created_at`).bind(u.id).all<any>()).results;
   const wish = (await db.prepare(`SELECT w.id,w.memo,w.priority,m.id mid,m.title,m.authors,m.isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') owned FROM wishlist w JOIN manifestations m ON m.id=w.manifestation_id WHERE w.user_id=? ORDER BY w.priority, w.created_at DESC`).bind(u.id).all<any>()).results;
   const ids = (await db.prepare('SELECT id,provider,email,created_at FROM identities WHERE user_id=? ORDER BY created_at').bind(u.id).all<any>()).results;
+  const pks = (await db.prepare('SELECT id,name,device_type,backed_up,created_at,last_used_at FROM passkeys WHERE user_id=? ORDER BY created_at').bind(u.id).all<any>()).results;
   const sess = (await db.prepare("SELECT id_hash,created_at,user_agent FROM sessions WHERE user_id=? AND expires_at>datetime('now') ORDER BY created_at DESC").bind(u.id).all<any>()).results;
   const csrf = c.get('csrf'), cur = c.get('sessionHash');
   const provs = enabledProviders(c.env);
   const origin = new URL(c.req.url).origin;
   void origin;
   const pr = ['', '高', '中', '低'];
-  return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js"]} ok={c.req.query('m')?.slice(0, 200)} err={c.req.query('e')?.slice(0, 200)}>
+  return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js", "/passkey.js"]} ok={c.req.query('m')?.slice(0, 200)} err={c.req.query('e')?.slice(0, 200)}>
     <Page>
       <span class="eyebrow">MY LIBRARY</span><h1 class="pt">マイライブラリ</h1>
       <h2 class="section-title" id="loans">貸出中の本</h2>
@@ -60,9 +62,15 @@ member.get('/my-library', async (c) => {
       <h2 class="section-title" id="settings">利用者設定</h2>
       <div class="box sans"><h2>連携アカウント</h2>
         <ul class="list">{ids.map((i) => <li><span>{i.provider === 'google' ? 'Google' : 'Microsoft'}　<span class="muted">{i.email ?? ''}</span></span>
-          {ids.length > 1 && <form method="post" action={`/my-library/unlink/${i.id}`}><Csrf token={csrf} /><button class="danger small" type="submit">連携解除</button></form>}</li>)}</ul>
+          {ids.length + pks.length > 1 && <form method="post" action={`/my-library/unlink/${i.id}`}><Csrf token={csrf} /><button class="danger small" type="submit">連携解除</button></form>}</li>)}</ul>
         <div class="row" style="margin-top:12px">{provs.filter((p) => !ids.some((i) => i.provider === p.id)).map((p) => <a class="secondary small" href={`/auth/start/${p.id}?purpose=link&_csrf=${encodeURIComponent(csrf)}`}>{p.label}を連携</a>)}</div>
         <p class="muted" style="font-size:12px">メールアドレスが同じでも自動では統合されません。連携はログイン中にここから行います。</p></div>
+      <div class="box sans"><h2>パスキー</h2>
+        <p class="muted" style="font-size:12px">このサイト専用のパスキーを追加すると、指紋・顔・PINなどでGoogle/Microsoftを介さずにログインできます(パスワードではありません)。ログイン画面の「パスキーでログイン」から使えます。パスキーはこのサイトのドメインに紐づきます。</p>
+        <ul class="list">{pks.length === 0 && <li class="muted">登録済みのパスキーはありません。</li>}{pks.map((k) => <li><span>{k.name}{k.backed_up ? <span class="badge">同期あり</span> : null}<br /><span class="muted">登録 {String(k.created_at).slice(0, 10)}{k.last_used_at ? ` / 最終利用 ${String(k.last_used_at).slice(0, 10)}` : ''}</span></span>
+          <span class="row"><form method="post" action={`/my-library/passkeys/${k.id}/rename`} class="row"><Csrf token={csrf} /><input type="text" name="name" value={k.name} maxlength={40} style="width:150px" aria-label="パスキー名" /><button class="secondary small" type="submit">名前変更</button></form>
+            <form method="post" action={`/my-library/passkeys/${k.id}/delete`} data-confirm="このパスキーを削除します。よろしいですか?"><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></span></li>)}</ul>
+        <div class="row" style="margin-top:12px"><input type="text" id="pkName" placeholder="名前(例: iPhone)" maxlength={40} style="max-width:220px" aria-label="新しいパスキーの名前" /><button type="button" class="primary small" id="pkAdd" hidden>パスキーを追加</button><span id="pkMsg" class="muted" role="status"></span></div></div>
       <div class="box sans"><h2>表示名</h2><form method="post" action="/my-library/profile" class="stack"><Csrf token={csrf} /><label class="f">表示名<input type="text" name="name" value={u.displayName} maxlength={60} required /></label><div><button class="primary" type="submit">保存</button></div></form></div>
       <div class="box sans"><h2>ログイン中の端末(セッション)</h2><ul class="list">{sess.map((s) => <li><span>{String(s.created_at)} {s.id_hash === cur && <span class="badge">この端末</span>}<br /><span class="muted">{(s.user_agent || '').slice(0, 80)}</span></span>
         {s.id_hash !== cur && <form method="post" action="/my-library/sessions/revoke"><Csrf token={csrf} /><input type="hidden" name="h" value={s.id_hash} /><button class="danger small" type="submit">終了</button></form>}</li>)}</ul></div>
@@ -107,8 +115,7 @@ member.post('/my-library/profile', async (c) => {
 });
 member.post('/my-library/unlink/:id', async (c) => {
   const u = c.get('user')!;
-  const n = await c.env.DB.prepare('SELECT COUNT(*) n FROM identities WHERE user_id=?').bind(u.id).first<{ n: number }>();
-  if ((n?.n ?? 0) <= 1) return back(c, '/my-library', undefined, '最後の連携アカウントは解除できません');
+  if ((await loginMethodCount(c.env.DB, u.id)) <= 1) return back(c, '/my-library', undefined, '最後のログイン手段は解除できません');
   await c.env.DB.prepare('DELETE FROM identities WHERE id=? AND user_id=?').bind(c.req.param('id'), u.id).run();
   await audit(c.env.DB, u, 'identity_unlink', c.req.param('id')); return back(c, '/my-library', '連携を解除しました');
 });
