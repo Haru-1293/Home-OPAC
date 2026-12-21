@@ -1,0 +1,118 @@
+import { Hono } from 'hono';
+import type { AppEnv } from '../env';
+import { Layout, Page, Csrf } from '../views/layout';
+import { requireUser } from '../middleware';
+import { enabledProviders } from '../lib/auth';
+import { renewItem, reserve, cancelReservation } from '../lib/circulation';
+import { formatControl } from '../lib/control';
+import { code128Svg } from '../lib/code128';
+import { qrSvg } from '../lib/qr';
+import { jstDate, audit } from '../lib/db';
+import { lookupIsbn } from '../lib/books';
+import { normalizeIsbn } from '../lib/isbn';
+import { uuid } from '../lib/crypto';
+import { upsertManifestation } from '../lib/catalog';
+
+export const member = new Hono<AppEnv>();
+member.use('/my-library/*', requireUser); member.use('/my-library', requireUser);
+
+const back = (c: any, path: string, m?: string, e?: string) => c.redirect(path + (m ? '?m=' + encodeURIComponent(m) : e ? '?e=' + encodeURIComponent(e) : ''));
+
+member.get('/my-library', async (c) => {
+  const u = c.get('user')!, db = c.env.DB, today = jstDate();
+  const loans = (await db.prepare(`SELECT i.control_number,m.title,m.id mid,l.due_date,l.renewals FROM loans l JOIN items i ON i.id=l.item_id LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE l.user_id=? AND l.returned_at IS NULL ORDER BY l.due_date`).bind(u.id).all<any>()).results;
+  const resv = (await db.prepare(`SELECT r.id,r.status,m.title,m.id mid,(SELECT COUNT(*) FROM reservations x WHERE x.manifestation_id=r.manifestation_id AND x.status IN ('waiting','ready') AND x.created_at<=r.created_at AND x.id<>r.id) ahead FROM reservations r JOIN manifestations m ON m.id=r.manifestation_id WHERE r.user_id=? AND r.status IN ('waiting','ready') ORDER BY r.created_at`).bind(u.id).all<any>()).results;
+  const wish = (await db.prepare(`SELECT w.id,w.memo,w.priority,m.id mid,m.title,m.authors,m.isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') owned FROM wishlist w JOIN manifestations m ON m.id=w.manifestation_id WHERE w.user_id=? ORDER BY w.priority, w.created_at DESC`).bind(u.id).all<any>()).results;
+  const ids = (await db.prepare('SELECT id,provider,email,created_at FROM identities WHERE user_id=? ORDER BY created_at').bind(u.id).all<any>()).results;
+  const sess = (await db.prepare("SELECT id_hash,created_at,user_agent FROM sessions WHERE user_id=? AND expires_at>datetime('now') ORDER BY created_at DESC").bind(u.id).all<any>()).results;
+  const csrf = c.get('csrf'), cur = c.get('sessionHash');
+  const provs = enabledProviders(c.env);
+  const origin = new URL(c.req.url).origin;
+  void origin;
+  const pr = ['', '高', '中', '低'];
+  return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js"]} ok={c.req.query('m')?.slice(0, 200)} err={c.req.query('e')?.slice(0, 200)}>
+    <Page>
+      <span class="eyebrow">MY LIBRARY</span><h1 class="pt">マイライブラリ</h1>
+      <h2 class="section-title" id="loans">貸出中の本</h2>
+      {loans.length === 0 ? <p class="sans muted">貸出中の本はありません。</p> : <div class="tablewrap"><table class="t"><thead><tr><th>管理番号</th><th>書名</th><th>返却期限</th><th>延長回数</th><th></th></tr></thead><tbody>
+        {loans.map((l) => <tr><td>{formatControl(l.control_number)}</td><td>{l.mid ? <a href={`/books/${l.mid}`}>{l.title}</a> : l.title}</td><td>{l.due_date} {l.due_date < today && <span class="badge bad">期限超過</span>}</td><td>{l.renewals}</td>
+          <td><form method="post" action={`/my-library/renew/${l.control_number}`}><Csrf token={csrf} /><button class="secondary small" type="submit">延長する</button></form></td></tr>)}</tbody></table></div>}
+      <h2 class="section-title" id="reservations">予約した本</h2>
+      {resv.length === 0 ? <p class="sans muted">予約はありません。</p> : <div class="tablewrap"><table class="t"><tbody>
+        {resv.map((r) => <tr><td><a href={`/books/${r.mid}`}>{r.title}</a></td><td>{r.status === 'ready' ? <span class="badge">受取可能</span> : <span class="badge loan">待ち順 {r.ahead + 1} 番目</span>}</td>
+          <td><form method="post" action={`/my-library/reservations/${r.id}/cancel`}><Csrf token={csrf} /><button class="secondary small" type="submit">取り消す</button></form></td></tr>)}</tbody></table></div>}
+      <h2 class="section-title" id="card">貸出カード</h2>
+      <div class="cardview sans"><strong>{u.displayName}</strong>
+        <div style="width:150px;margin:12px auto" dangerouslySetInnerHTML={{ __html: qrSvg(u.cardId) }} />
+        <div dangerouslySetInnerHTML={{ __html: code128Svg(u.cardId, { height: 54, module: 2, label: true }) }} />
+        <p class="muted" style="font-size:12px">貸出時にこの画面を提示するか印刷してください。カードには個人情報は含まれません。</p>
+        <button class="secondary noprint" type="button" data-print>印刷する</button></div>
+      <h2 class="section-title" id="wishlist">気になった本</h2>
+      <form method="post" action="/my-library/wishlist/add" class="stack sans" style="max-width:none;grid-template-columns:2fr 3fr 1fr auto;align-items:end">
+        <Csrf token={csrf} />
+        <label class="f">ISBN<input type="text" name="isbn" required placeholder="978-4-..." /></label><label class="f">メモ<input type="text" name="memo" maxlength={200} /></label>
+        <label class="f">優先度<select name="priority"><option value="1">高</option><option value="2" selected>中</option><option value="3">低</option></select></label><button class="primary" type="submit">追加</button></form>
+      <p class="notice">未所有の本を保存する個人リストです。登録しても蔵書(所蔵)にはならず、購入リクエストにもなりません。</p>
+      {wish.length > 0 && <div class="tablewrap"><table class="t"><tbody>{wish.map((w) => <tr><td><img src={`/cover/${w.mid}`} alt="" width="42" height="60" style="object-fit:cover" loading="lazy" /></td>
+        <td><strong>{w.title}</strong><br /><span class="muted">{w.authors} / {w.isbn13}</span>{w.owned > 0 && <> <a class="badge" href={`/books/${w.mid}`}>蔵書あり</a></>}</td>
+        <td><form method="post" action={`/my-library/wishlist/${w.id}/update`} class="row"><Csrf token={csrf} /><select name="priority" aria-label="優先度">{[1, 2, 3].map((p) => <option value={p} selected={w.priority === p}>{pr[p]}</option>)}</select><input type="text" name="memo" value={w.memo} maxlength={200} aria-label="メモ" /><button class="secondary small" type="submit">保存</button></form></td>
+        <td><form method="post" action={`/my-library/wishlist/${w.id}/delete`}><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></td></tr>)}</tbody></table></div>}
+      <h2 class="section-title" id="settings">利用者設定</h2>
+      <div class="box sans"><h2>連携アカウント</h2>
+        <ul class="list">{ids.map((i) => <li><span>{i.provider === 'google' ? 'Google' : 'Microsoft'}　<span class="muted">{i.email ?? ''}</span></span>
+          {ids.length > 1 && <form method="post" action={`/my-library/unlink/${i.id}`}><Csrf token={csrf} /><button class="danger small" type="submit">連携解除</button></form>}</li>)}</ul>
+        <div class="row" style="margin-top:12px">{provs.filter((p) => !ids.some((i) => i.provider === p.id)).map((p) => <a class="secondary small" href={`/auth/start/${p.id}?purpose=link&_csrf=${encodeURIComponent(csrf)}`}>{p.label}を連携</a>)}</div>
+        <p class="muted" style="font-size:12px">メールアドレスが同じでも自動では統合されません。連携はログイン中にここから行います。</p></div>
+      <div class="box sans"><h2>表示名</h2><form method="post" action="/my-library/profile" class="stack"><Csrf token={csrf} /><label class="f">表示名<input type="text" name="name" value={u.displayName} maxlength={60} required /></label><div><button class="primary" type="submit">保存</button></div></form></div>
+      <div class="box sans"><h2>ログイン中の端末(セッション)</h2><ul class="list">{sess.map((s) => <li><span>{String(s.created_at)} {s.id_hash === cur && <span class="badge">この端末</span>}<br /><span class="muted">{(s.user_agent || '').slice(0, 80)}</span></span>
+        {s.id_hash !== cur && <form method="post" action="/my-library/sessions/revoke"><Csrf token={csrf} /><input type="hidden" name="h" value={s.id_hash} /><button class="danger small" type="submit">終了</button></form>}</li>)}</ul></div>
+    </Page></Layout>);
+});
+
+member.post('/my-library/renew/:n', async (c) => {
+  const u = c.get('user')!; const r = await renewItem(c.env.DB, Number(c.req.param('n')), u, u.id);
+  return r.ok ? back(c, '/my-library', `「${r.title}」を延長しました(返却期限 ${r.due})`) : back(c, '/my-library', undefined, r.error);
+});
+member.post('/my-library/reserve/:mid', async (c) => {
+  const u = c.get('user')!; const r = await reserve(c.env.DB, c.req.param('mid'), u.id);
+  return r.ok ? back(c, '/my-library', '予約しました') : back(c, '/books/' + c.req.param('mid'), undefined, r.error);
+});
+member.post('/my-library/reservations/:id/cancel', async (c) => {
+  const u = c.get('user')!; const r = await cancelReservation(c.env.DB, c.req.param('id'), u.id, false);
+  return r.ok ? back(c, '/my-library', '予約を取り消しました') : back(c, '/my-library', undefined, r.error);
+});
+member.post('/my-library/wishlist/add', async (c) => {
+  const u = c.get('user')!, f = await c.req.parseBody();
+  const isbn = normalizeIsbn(String(f.isbn ?? ''));
+  if (!isbn) return back(c, '/my-library', undefined, 'ISBNが正しくありません');
+  let m = await c.env.DB.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string }>();
+  if (!m) { const b = await lookupIsbn(isbn); if (!b) return back(c, '/my-library', undefined, '書誌情報を取得できませんでした(ISBNをご確認ください)'); m = { id: await upsertManifestation(c.env.DB, b) }; }
+  const pr = Math.min(3, Math.max(1, parseInt(String(f.priority ?? '2'), 10) || 2));
+  try { await c.env.DB.prepare('INSERT INTO wishlist(id,user_id,manifestation_id,memo,priority) VALUES(?,?,?,?,?)').bind(uuid(), u.id, m.id, String(f.memo ?? '').slice(0, 200), pr).run(); }
+  catch { return back(c, '/my-library', undefined, '既に登録されています'); }
+  return back(c, '/my-library', '気になった本に追加しました');
+});
+member.post('/my-library/wishlist/:id/update', async (c) => {
+  const u = c.get('user')!, f = await c.req.parseBody();
+  await c.env.DB.prepare('UPDATE wishlist SET memo=?, priority=? WHERE id=? AND user_id=?').bind(String(f.memo ?? '').slice(0, 200), Math.min(3, Math.max(1, parseInt(String(f.priority ?? '2'), 10) || 2)), c.req.param('id'), u.id).run();
+  return back(c, '/my-library', '保存しました');
+});
+member.post('/my-library/wishlist/:id/delete', async (c) => {
+  const u = c.get('user')!; await c.env.DB.prepare('DELETE FROM wishlist WHERE id=? AND user_id=?').bind(c.req.param('id'), u.id).run(); return back(c, '/my-library', '削除しました');
+});
+member.post('/my-library/profile', async (c) => {
+  const u = c.get('user')!, f = await c.req.parseBody(); const n = String(f.name ?? '').trim().slice(0, 60);
+  if (!n) return back(c, '/my-library', undefined, '表示名を入力してください');
+  await c.env.DB.prepare('UPDATE users SET display_name=? WHERE id=?').bind(n, u.id).run(); return back(c, '/my-library', '保存しました');
+});
+member.post('/my-library/unlink/:id', async (c) => {
+  const u = c.get('user')!;
+  const n = await c.env.DB.prepare('SELECT COUNT(*) n FROM identities WHERE user_id=?').bind(u.id).first<{ n: number }>();
+  if ((n?.n ?? 0) <= 1) return back(c, '/my-library', undefined, '最後の連携アカウントは解除できません');
+  await c.env.DB.prepare('DELETE FROM identities WHERE id=? AND user_id=?').bind(c.req.param('id'), u.id).run();
+  await audit(c.env.DB, u, 'identity_unlink', c.req.param('id')); return back(c, '/my-library', '連携を解除しました');
+});
+member.post('/my-library/sessions/revoke', async (c) => {
+  const u = c.get('user')!, f = await c.req.parseBody();
+  await c.env.DB.prepare('DELETE FROM sessions WHERE id_hash=? AND user_id=? AND id_hash<>?').bind(String(f.h ?? ''), u.id, c.get('sessionHash') ?? '').run(); return back(c, '/my-library', 'セッションを終了しました');
+});

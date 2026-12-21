@@ -1,0 +1,25 @@
+name = "my-library-opac"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "opac"
+database_id = "REPLACE_WITH_YOUR_D1_ID"
+migrations_dir = "migrations"
+
+[vars]
+APP_NAME = "私の図書室"
+
+[triggers]
+crons = ["0 0 * * *"]   # UTC 0:00 = JST 9:00
+
+# シークレット(wrangler secret put で設定):
+#   SECRET_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, MS_CLIENT_ID, MS_CLIENT_SECRET,
+#   BOOTSTRAP_ADMIN_EMAIL(初回管理者の検証済みメール), PUBLIC_BASE_URL(任意), MS_TENANT(任意)
