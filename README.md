@@ -22,26 +22,50 @@
 実装しない(仕様 §9): 購入リクエスト・発注・予算・検収、雑誌の逐次刊行物管理、独自パスワード。
 Enju の FRBR(Work/Expression/Manifestation/Item)のうち、本システムは Manifestation(書誌)と Item(所蔵冊子)の2階層に簡略化しています。
 
-## セットアップ
+## デプロイ(Cloudflare Workers Builds による自動デプロイ)
 
-```bash
-npm install
-npx wrangler d1 create opac            # 出力された database_id を wrangler.toml に記入
-npm run db:migrate:remote
-npx wrangler secret put SECRET_KEY     # 他: GOOGLE_CLIENT_ID/SECRET, MS_CLIENT_ID/SECRET, BOOTSTRAP_ADMIN_EMAIL
-npm run deploy
-```
+GitHub リポジトリを Workers Builds に接続すると、`main` への push ごとに自動でデプロイされます。
 
-ローカル: `.dev.vars.example` を `.dev.vars` にコピーして `npm run db:migrate:local && npm run dev`。
+> Workers Builds の**ビルド変数は「ビルド時のみ」参照でき、Worker の実行時には自動注入されません**([公式](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/))。
+> そこで `scripts/deploy.mjs` がビルド変数(`process.env`)を読み取り、`wrangler.toml`(テンプレート)から `wrangler.generated.toml` を生成してデプロイします。
 
-- OIDC リダイレクト URI: `https://<ドメイン>/auth/callback`
-- メール送信 OAuth のリダイレクト URI: `https://<ドメイン>/admin/mail/oauth/callback`(ログイン用とは別クライアント)
-- **最初の管理者**: `BOOTSTRAP_ADMIN_EMAIL` と一致する、IdP でメール検証済みのアカウントで最初にログインした人が管理者になります(管理者が既にいれば無効)。以降の管理者追加は「招待」ページから。
+### 手順
+
+1. Cloudflare ダッシュボード → Workers & Pages → Create → Import a repository で `Haru-1293/home-opac` を選択。
+2. **Settings → Build** で次のとおり設定。
+   - ビルドコマンド: (空欄)
+   - **デプロイコマンド: `npm run deploy`** ← 既定の `npx wrangler deploy` のままにしないでください(変数・シークレット・D1が反映されません)
+3. **Settings → Build → Variables and secrets** に下表を登録(シークレットは「Secret」にチェック)。
+
+| 名前 | 種別 | 注入先 | 説明 |
+| --- | --- | --- | --- |
+| `SECRET_KEY` | Secret | Worker のシークレット | メール資格情報の暗号化鍵(16文字以上のランダム値)。**初回は必須。変更すると保存済みの送信アカウントが復号できなくなります** |
+| `GOOGLE_CLIENT_ID` | 変数 | `[vars]` | Google OIDC |
+| `GOOGLE_CLIENT_SECRET` | Secret | Worker のシークレット | |
+| `MS_CLIENT_ID` | 変数 | `[vars]` | Microsoft OIDC |
+| `MS_CLIENT_SECRET` | Secret | Worker のシークレット | |
+| `MS_TENANT` | 変数(任意) | `[vars]` | 既定 `common` |
+| `BOOTSTRAP_ADMIN_EMAIL` | 変数 | `[vars]` | 最初の管理者(検証済みメール)。初回ログイン後は削除してよい |
+| `PUBLIC_BASE_URL` | 変数(任意) | `[vars]` | `https://lib.example.com` 形式。招待メールのURLに使用 |
+| `APP_NAME` | 変数(任意) | `[vars]` | 既定「私の図書室」 |
+| `D1_DATABASE_ID` | 変数(任意) | `database_id` | 未指定なら名前(下記)でD1を検索し、無ければ自動作成 |
+| `D1_DATABASE_NAME` / `WORKER_NAME` | 変数(任意) | 名前の上書き | 既定 `opac` / `my-library-opac` |
+
+4. 初回デプロイでは D1 が自動作成され(wrangler 4.45 以降の自動プロビジョニング)、続けて `migrations/` が適用されます。2回目以降は **マイグレーション → デプロイ** の順で実行します。
+5. OIDC リダイレクト URI: `https://<ドメイン>/auth/callback`、メール送信 OAuth: `https://<ドメイン>/admin/mail/oauth/callback`。
+
+### 注意
+
+- `[vars]` はデプロイのたびにビルド変数から**全置換**されます。ダッシュボードで手入力した変数は消えるため、ビルド変数側で管理してください。ビルド変数から外した変数は次回デプロイで Worker からも消えます。
+- シークレットは `--secrets-file`(一時ファイル、終了時に削除)で渡し、設定ファイルやログには出力しません。ビルド変数に未設定のシークレットは**既存値が維持**されます(追加のみで削除はされません)。
+- 手元での確認: `npm run deploy:dry`(環境変数を設定して実行すると、注入される変数名と生成設定を確認できます。実際にはデプロイしません)。
+- ローカル開発は従来どおり `.dev.vars` を使用します(`npm run db:migrate:local && npm run dev`)。
 
 ## 構成
 
 ```
 src/index.ts          エントリ(fetch / scheduled)
+scripts/deploy.mjs    ビルド変数→wrangler設定生成・D1マイグレーション・デプロイ
 src/middleware.ts     セッション・CSRF・CSP・権限
 src/routes/           public(OPAC・ログイン) / member(マイライブラリ) / admin, admin2(管理)
 src/lib/              auth, circulation, books, mail, notify, code128, qr, isbn, csv, crypto ...
@@ -64,4 +88,4 @@ test/                 単体・統合テスト(node:sqlite で D1 互換 shim �
 
 実施済み: `tsc --noEmit`、`vitest`(ISBN・Code 128・CSV・暗号、貸出/返却/予約/延長・棚・検索の SQL 統合テスト 37 件)、`wrangler deploy --dry-run`、wrangler local での主要画面・API の手動確認。
 
-**未確認(実環境での確認が必要)**: Google / Microsoft ログインと管理者招待の実フロー、外部書誌 API・書影の実取得、メール送信(SMTP / Gmail / Graph)、カメラによる QR 読み取りの実機動作、Code 128 の HID リーダー実機読み取り、印刷レイアウトの実寸、Cloudflare 本番環境での D1 の動作と無料枠の制限。
+**未確認(実環境での確認が必要)**: Workers Builds 上での実デプロイ(D1の自動作成、`--secrets-file`、ビルドトークンの権限)、Google / Microsoft ログインと管理者招待の実フロー、外部書誌 API・書影の実取得、メール送信(SMTP / Gmail / Graph)、カメラによる QR 読み取りの実機動作、Code 128 の HID リーダー実機読み取り、印刷レイアウトの実寸、Cloudflare 本番環境での D1 の動作と無料枠の制限。

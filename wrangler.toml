@@ -3,6 +3,10 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
+# このファイルはテンプレートです。`npm run deploy`(scripts/deploy.mjs)が
+# ビルド変数(Workers Builds の「ビルド変数とシークレット」)を読み取り、
+# wrangler.generated.toml を生成してデプロイします。直接 `wrangler deploy` しないでください。
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
@@ -11,15 +15,13 @@ run_worker_first = false
 [[d1_databases]]
 binding = "DB"
 database_name = "opac"
-database_id = "REPLACE_WITH_YOUR_D1_ID"
+# D1_DATABASE_ID
 migrations_dir = "migrations"
 
+# >>> BUILD VARS (ローカル開発用の既定値。デプロイ時はビルド変数で置換されます)
 [vars]
 APP_NAME = "私の図書室"
+# <<< BUILD VARS
 
 [triggers]
 crons = ["0 0 * * *"]   # UTC 0:00 = JST 9:00
-
-# シークレット(wrangler secret put で設定):
-#   SECRET_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, MS_CLIENT_ID, MS_CLIENT_SECRET,
-#   BOOTSTRAP_ADMIN_EMAIL(初回管理者の検証済みメール), PUBLIC_BASE_URL(任意), MS_TENANT(任意)
