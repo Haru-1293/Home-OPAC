@@ -109,3 +109,10 @@ test/                 単体・統合テスト(+ e2e/ パスキーE2E)(node:sqli
 - 同じ本が映り続けても追加は1回。同じISBNを一覧に二重に入れることもできません(同じ本を2冊登録するときは一覧を空にしてから)。
 - 一覧はタブ内(sessionStorage)に保持され、リロードしても残ります。登録済みの行は再実行しても二重登録されません。
 - E2E: `FAKE_CAM=<バーコード動画.y4m> node test/e2e/isbn-camera.e2e.cjs`(Chromiumの偽カメラで読み取り〜登録まで確認)。実機カメラでの読み取り精度は未検証です。
+
+## デザイン案(designブランチ)
+
+トップページのデザイン案4案(書架/目録/アプリ風/夜の閲覧室)を `design` ブランチの `public/design/` に静的ページとして置いています。プレビューURLの `/design/` が案一覧(index.html)で、各案の未ログイン・利用者・管理者の見た目に飛べます。
+
+Cloudflare で見るには、Workers Builds の **非本番ブランチのデプロイコマンド** を `npm run preview` にし、Branch builds と Preview URLs を有効にしてください。ブランチをpushするとプレビューURLが出ます。
+案のソース(patch)は `design-src/` にあります。気に入った案は「これを反映して」と伝えてください。

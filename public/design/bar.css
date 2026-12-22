@@ -1,0 +1,6 @@
+/* 案の切り替えバー(各案のデザインとは独立した小さな操作盤) */
+.dz-bar{position:fixed;left:12px;bottom:12px;z-index:9999;display:flex;align-items:center;gap:2px;padding:4px;background:#111c;color:#fff;border-radius:999px;backdrop-filter:blur(8px);font:12px/1 system-ui,"Hiragino Sans","Noto Sans CJK JP",sans-serif;box-shadow:0 4px 18px #0006}
+.dz-bar a,.dz-bar span{padding:8px 12px;border-radius:999px;color:#fff;text-decoration:none;white-space:nowrap}
+.dz-bar a:hover{background:#fff3}.dz-bar a[aria-current=page]{background:#fff;color:#111;font-weight:700}
+.dz-bar .dz-back{border-right:1px solid #fff4;border-radius:999px 0 0 999px;padding-right:14px}.dz-bar .dz-name{opacity:.7;padding-left:10px}
+@media(max-width:900px){.dz-bar{bottom:74px;left:50%;transform:translateX(-50%)}.dz-bar .dz-name{display:none}}

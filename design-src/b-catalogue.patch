@@ -1,0 +1,169 @@
+diff --git a/public/design.css b/public/design.css
+index e69de29..b9ef219 100644
+--- a/public/design.css
++++ b/public/design.css
+@@ -0,0 +1,65 @@
++/* 案B「目録」: 冷たい白、紺のインク、群青のアクセント、細罫のグリッド */
++:root{--bg:#f6f8fc;--paper:#ffffff;--ink:#14213d;--deep:#14213d;--line:#cbd3e6;--gold:#2338ff;--gold-d:#2338ff;--muted:#56627f;--ok:#14213d;--warn:#9a4a00;--err:#b3261e;--blue:#2338ff}
++body{background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Noto Sans JP","Noto Sans CJK JP",system-ui,sans-serif;line-height:1.7}
++.sans,.eyebrow,.profile,nav.main,.primary,.secondary,.badge{font-family:inherit}
++:where(button:focus-visible,a:focus-visible,input:focus-visible){outline-color:var(--blue)}
++header.site{background:var(--bg);border-bottom:2px solid var(--ink)}
++.top{padding:14px 32px;max-width:1280px}
++.brand{font-size:20px;font-weight:800;letter-spacing:.02em}.brand small{display:none}
++nav.main{font-size:14px;font-weight:600;gap:26px}
++nav.main a[aria-current="page"]{border-bottom:3px solid var(--blue);padding-bottom:3px}
++.profile{border:0;background:var(--ink);color:#fff;border-radius:0;padding:9px 16px}
++.primary,button.primary{background:var(--blue);border-radius:0;font-weight:700}
++.secondary,button.secondary,.danger{border-radius:0}
++.gold,.hero-search button{background:var(--blue);color:#fff;border-radius:0}
++h1.pt,h2.section-title{font-weight:800}
++h2.section-title{border-bottom:2px solid var(--ink)}
++.box,.tile,.adv,.cardview{background:var(--paper);border-radius:0}
++table.t th{background:#e9edf7}
++.badge{border-radius:0;background:#e3e8fb;color:var(--blue);font-weight:700}.badge.loan{background:#fdeacf;color:var(--warn)}
++.result h3{font-weight:800}
++
++.cat-top{max-width:1280px;margin:0 auto;padding:44px 32px 20px;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:56px;align-items:start}
++.cat-lead{position:sticky;top:24px}
++.cat-lead h1{font-size:clamp(34px,4.2vw,58px);font-weight:800;line-height:1.18;letter-spacing:-.02em;margin:0 0 32px}
++.cat-search{display:flex;border:2px solid var(--ink);background:#fff}
++.cat-search input{flex:1;min-width:0;border:0;padding:16px 18px;font-size:18px;background:transparent;color:var(--ink)}
++.cat-search input:focus{outline:none}.cat-search:focus-within{border-color:var(--blue);box-shadow:0 0 0 3px #2338ff33}
++.cat-search button{border:0;background:var(--ink);color:#fff;font-weight:700;font-size:15px;padding:0 26px}
++.cat-search button:hover{background:var(--blue)}
++.cat-sub{display:flex;flex-wrap:wrap;gap:6px 22px;margin:16px 0 0;font-size:14px;font-weight:600}
++.cat-sub a{border-bottom:1px solid var(--ink)}.cat-sub a:hover{color:var(--blue);border-color:var(--blue)}
++
++.cat-index{border-top:2px solid var(--ink)}
++.cls{position:relative;display:grid;grid-template-columns:78px 1fr auto;align-items:baseline;gap:12px;padding:8px 6px 10px;border-bottom:1px solid var(--line);overflow:hidden}
++.cls-d{font-size:56px;font-weight:800;line-height:1;color:var(--blue);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
++.cls-l{font-size:26px;font-weight:800;letter-spacing:-.01em}
++.cls-n{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}.cls-n small{font-size:12px;font-weight:500;color:var(--muted);margin-left:2px}
++.cls-bar{position:absolute;left:0;bottom:0;height:3px;width:calc(var(--r) * 100%);background:var(--blue);opacity:.9}
++.cls:hover,.cls:focus-visible{background:var(--ink);color:#fff}.cls:hover .cls-d,.cls:focus-visible .cls-d{color:#fff}.cls:hover .cls-n small{color:#c3cbe6}.cls:hover .cls-bar{background:#fff}
++
++.cat-wrap{max-width:1280px;margin:0 auto;padding:12px 32px 60px}
++.cat-wrap h2{font-size:15px;font-weight:800;margin:36px 0 12px;padding-top:12px;border-top:2px solid var(--ink)}
++.cat-stats{display:grid;grid-template-columns:repeat(4,1fr);margin:0;border-top:1px solid var(--line);border-left:1px solid var(--line)}
++.cat-stats a{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 18px;display:flex;flex-direction:column-reverse}
++.cat-stats dt{font-size:13px;color:var(--muted);font-weight:600}.cat-stats dd{margin:0;font-size:40px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
++.cat-stats dd.txt{font-size:22px;line-height:1.5}.cat-stats a.hot dd{color:var(--blue)}.cat-stats a:hover{background:#eaeefb}
++.cat-loans{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}.cat-loans td{padding:9px 6px;border-bottom:1px solid var(--line)}
++.cat-loans .no{font-family:ui-monospace,monospace;color:var(--muted);width:110px}.cat-loans .due{text-align:right;white-space:nowrap}.cat-loans tr.late td{color:var(--err);font-weight:700}
++.adm-grid{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line)}
++.adm{display:grid;padding:12px 4px;border-bottom:1px solid var(--line);gap:0}.adm strong{font-size:15px}.adm small{color:var(--muted);font-size:12px}.adm:hover strong{color:var(--blue)}
++
++.new-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
++.new-list a{display:grid;grid-template-columns:36px minmax(0,3fr) minmax(0,2fr) 64px;gap:16px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line)}
++.new-list img{width:36px;height:52px;object-fit:cover}
++.nt{font-weight:700;font-size:16px}.na{color:var(--muted);font-size:14px}
++.ns{font-size:12px;font-weight:700;color:var(--blue);text-align:right}.ns.out{color:var(--warn)}
++.new-list a:hover{background:#eaeefb}.new-list a:hover .nt{color:var(--blue)}
++
++@media(max-width:900px){
++  .cat-top{grid-template-columns:1fr;gap:28px;padding:28px 18px 8px}.cat-lead{position:static}
++  .cat-wrap{padding:8px 18px 48px}.top{padding:12px 18px}
++  .cls{grid-template-columns:54px 1fr auto}.cls-d{font-size:42px}.cls-l{font-size:21px}.cls-n{font-size:18px}
++  .cat-stats{grid-template-columns:repeat(2,1fr)}.adm-grid{grid-template-columns:1fr}
++  .new-list a{grid-template-columns:36px 1fr 56px}.na{display:none}
++}
+diff --git a/public/design.js b/public/design.js
+index e69de29..a52423e 100644
+--- a/public/design.js
++++ b/public/design.js
+@@ -0,0 +1 @@
++// 案B: 特になし(静的なページ)
+diff --git a/src/views/home.tsx b/src/views/home.tsx
+index 0eb82ec..14e75c5 100644
+--- a/src/views/home.tsx
++++ b/src/views/home.tsx
+@@ -8,42 +8,55 @@ export interface HomeData {
+   news: BookCard[]; my: { loans: number; resv: number; ready: number } | null; loans: LoanRow[];
+   ndc: { digit: string; label: string; count: number }[]; totalBooks: number; demo: boolean;
+ }
+-const T = ({ href, t, s }: { href: string; t: string; s: string }) => <a class="tile" href={href}><strong>{t}</strong><small>{s}</small><span class="arrow">→</span></a>;
+ 
+-/** トップページ本体。デザイン案ごとにこのファイルと layout.tsx / design.css を差し替える */
++const Admin = ({ href, t, s }: { href: string; t: string; s: string }) => <a class="adm" href={href}><strong>{t}</strong><small>{s}</small></a>;
++
++/** 日本十進分類(0〜9)がそのまま目次になるトップ */
+ export function HomeView({ d }: { d: HomeData }) {
+   const { user, my } = d;
++  const max = Math.max(1, ...d.ndc.map((n) => n.count));
+   return (<>
+-    <section class="search-hero"><div class="hero-inner">
+-      <p class="hero-label">蔵書を探す</p><h1>本と、もう一度出会う。</h1><p class="hero-copy">書名、著者名、ISBNから。あなたの図書室にある一冊を探せます。</p>
+-      <form class="hero-search" method="get" action="/catalog"><input name="q" aria-label="蔵書検索" placeholder="書名・著者・ISBN" required /><button type="submit">検索する</button></form>
+-      <div class="hero-links"><a href="/catalog?sort=new">新しく登録した本</a><a href={user ? '/my-library#loans' : '/login'}>貸出・返却</a><a href={user ? '/my-library#wishlist' : '/login'}>気になった本</a></div>
+-    </div></section>
+-    {user ? (<div class="welcome"><div><span class="eyebrow">MY LIBRARY</span><h2>{user.role === 'admin' ? '図書室の管理と、あなたの読書' : 'おかえりなさい'}</h2>
+-      <p>{user.role === 'admin' ? '管理者も通常の利用者と同じように、本を借りたり予約したりできます。' : '貸出・予約状況を確認し、次に読みたい本を探せます。'}</p></div>
+-      <span class="role">ログイン中:{user.role === 'admin' ? '管理者' : '一般利用者'}</span></div>)
+-      : (<div class="welcome"><div><span class="eyebrow">WELCOME</span><h2>ご利用の方はログインしてください</h2><p>蔵書の検索はログインなしでご利用いただけます。予約・貸出状況の確認にはログインが必要です。</p></div><a class="primary sans" href="/login">ログイン</a></div>)}
+-    <div class="wrap">
+-      {user && my && (<>
+-        <h2 class="section-title">マイライブラリ</h2>
+-        <div class="grid">
+-          <T href="/my-library#loans" t="貸出中の本" s={`現在 ${my.loans} 冊`} /><T href="/my-library#reservations" t="予約した本" s={`予約 ${my.resv} 件(受取可能 ${my.ready} 件)`} /><T href="/my-library#card" t="貸出カード" s="貸出カードを表示" />
+-          <T href="/my-library#wishlist" t="気になった本" s="読みたい本を保存して管理" /><T href="/catalog" t="蔵書検索" s="書名・著者・ISBNで本を探す" /><T href="/my-library#settings" t="利用者設定" s="連携アカウントとセッション" />
+-        </div>
+-        {user.role === 'admin' && (<><h2 class="section-title">図書室の管理</h2><div class="grid">
+-          <T href="/admin/circulation" t="貸出・返却・延長" s="利用者カードと資料を連続読み取り" /><T href="/admin/catalog" t="書誌・所蔵管理" s="ISBN登録・CSV一括登録・除籍" /><T href="/admin/bookmarks" t="管理しおり" s="管理番号の発行・一括印刷" />
+-          <T href="/admin/locate" t="資料の所在確認" s="管理コードから棚・段を確認" /><T href="/admin/shelves" t="棚の追加・編集" s="棚種・棚番・段数" /><T href="/admin/invites" t="招待" s="利用者コード・管理者招待" />
+-          <T href="/admin/users" t="利用者管理" s="利用者情報と権限の管理" /><T href="/admin/mail" t="メール配信" s="Gmail・Microsoft・SMTPから送信" /><T href="/admin/settings" t="設定" s="貸出期間・登録方式" />
+-        </div></>)}
+-        <div class="two"><section class="box"><h2>貸出中の資料</h2><ul class="list">{d.loans.length === 0 && <li class="muted">貸出中の資料はありません。</li>}
+-          {d.loans.map((l) => <li><span>{l.title}<br /><span class="muted">{l.control} / 返却期限:{l.due}</span></span><span class={`badge ${l.overdue ? 'bad' : 'loan'}`}>{l.overdue ? '期限超過' : '貸出中'}</span></li>)}</ul></section>
+-          <section class="box"><h2>お知らせ</h2><ul class="list">{my.ready > 0 && <li>受取可能な予約が {my.ready} 件あります。</li>}<li>返却期限や予約の通知をここに表示します。</li></ul></section></div>
+-      </>)}
+-      <h2 class="section-title">新着資料</h2>
+-      {d.news.length === 0 ? <p class="sans muted">まだ資料が登録されていません。</p> : d.news.map((r) => (
+-        <div class="result"><a href={d.demo ? '#' : `/books/${r.id}`}><img class="cover" src={r.cover} alt="" loading="lazy" width="84" height="120" /></a>
+-          <div><h3><a href={d.demo ? '#' : `/books/${r.id}`}>{r.title}</a></h3><div class="meta">{r.authors}{r.publisher ? ` / ${r.publisher}` : ''}</div></div>
+-          <div class="sans">{r.avail > 0 ? <span class="badge">貸出可能</span> : <span class="badge loan">貸出中</span>}</div></div>))}
+-    </div></>);
++    <section class="cat-top">
++      <div class="cat-lead">
++        <h1>{d.totalBooks.toLocaleString('ja-JP')}冊の中から、<br />探す。</h1>
++        <form class="cat-search" method="get" action="/catalog" role="search">
++          <input name="q" aria-label="蔵書検索" placeholder="書名・著者・ISBN" required />
++          <button type="submit">検索</button>
++        </form>
++        <p class="cat-sub"><a href="/catalog?sort=new">新着順に見る</a><a href="/catalog">すべての蔵書</a>{!user && <a href="/login">ログイン</a>}</p>
++      </div>
++      <nav class="cat-index" aria-label="分類から探す(日本十進分類)">
++        {d.ndc.map((n) => (
++          <a class="cls" href={`/catalog?ndc=${n.digit}`} style={`--r:${(n.count / max).toFixed(3)}`}>
++            <span class="cls-d">{n.digit}</span><span class="cls-l">{n.label}</span><span class="cls-n">{n.count}<small>冊</small></span><i class="cls-bar" aria-hidden="true"></i>
++          </a>))}
++      </nav>
++    </section>
++
++    <div class="cat-wrap">
++      {user && my && (<section class="cat-me">
++        <h2>{user.role === 'admin' ? '管理者のマイライブラリ' : 'マイライブラリ'}</h2>
++        <dl class="cat-stats">
++          <a href="/my-library#loans"><dt>貸出中</dt><dd>{my.loans}</dd></a>
++          <a href="/my-library#reservations"><dt>予約</dt><dd>{my.resv}</dd></a>
++          <a href="/my-library#reservations" class={my.ready ? 'hot' : ''}><dt>受取可能</dt><dd>{my.ready}</dd></a>
++          <a href="/my-library#card"><dt>貸出カード</dt><dd class="txt">表示</dd></a>
++        </dl>
++        {d.loans.length > 0 && <table class="cat-loans"><tbody>{d.loans.map((l) => <tr class={l.overdue ? 'late' : ''}><td class="no">{l.control}</td><td>{l.title}</td><td class="due">{l.overdue ? '期限超過 ' : '返却 '}{l.due}</td></tr>)}</tbody></table>}
++        {user.role === 'admin' && <div class="cat-admin"><h2>図書室の管理</h2><div class="adm-grid">
++          <Admin href="/admin/circulation" t="貸出・返却・延長" s="カードと資料を連続読み取り" /><Admin href="/admin/catalog" t="書誌・所蔵管理" s="ISBN登録・CSV・除籍" /><Admin href="/admin/bookmarks" t="管理しおり" s="管理番号の発行・印刷" />
++          <Admin href="/admin/locate" t="資料の所在確認" s="管理コードから棚・段を確認" /><Admin href="/admin/shelves" t="棚の追加・編集" s="棚種・棚番・段数" /><Admin href="/admin/invites" t="招待" s="利用者コード・管理者招待" />
++          <Admin href="/admin/users" t="利用者管理" s="情報と権限" /><Admin href="/admin/mail" t="メール配信" s="Gmail・Microsoft・SMTP" /><Admin href="/admin/settings" t="設定" s="貸出期間・登録方式" />
++        </div></div>}
++      </section>)}
++
++      <section class="cat-new">
++        <h2>新しく入った本</h2>
++        {d.news.length === 0 ? <p class="muted">まだ本が登録されていません。</p> : (
++          <ul class="new-list">{d.news.map((b) => (
++            <li><a href={d.demo ? '#' : `/books/${b.id}`}><img src={b.cover} alt="" loading="lazy" width="36" height="52" /><span class="nt">{b.title}</span><span class="na">{b.authors}</span><span class={`ns${b.avail > 0 ? '' : ' out'}`}>{b.avail > 0 ? '貸出可' : '貸出中'}</span></a></li>))}</ul>)}
++      </section>
++    </div>
++  </>);
+ }
+ export { formatControl };

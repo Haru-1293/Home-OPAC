@@ -10,7 +10,8 @@
     "db:migrate:remote": "wrangler d1 migrations apply opac --remote",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "deploy:dry": "node scripts/deploy.mjs --dry-run"
+    "deploy:dry": "node scripts/deploy.mjs --dry-run",
+    "preview": "node scripts/deploy.mjs --preview"
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.2.1",
