@@ -15,6 +15,8 @@ export interface Bindings {
   BOOTSTRAP_ADMIN_EMAIL?: string;
   /** 公開URL(メール内リンク用)。未設定ならリクエストのoriginを使用 */
   PUBLIC_BASE_URL?: string;
+  /** デザイン案のプレビュー環境でのみ '1'(サンプルデータ・?as= の表示切替を有効化) */
+  DESIGN_PREVIEW?: string;
 }
 export interface SessionUser {
   id: string; displayName: string; email: string | null; role: Role; cardId: string;

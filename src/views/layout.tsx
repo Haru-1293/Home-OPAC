@@ -14,6 +14,7 @@ export function Layout(p: LayoutProps) {
         <title>{p.title} | {name}</title>
         <meta name="csrf" content={p.csrf} />
         <link rel="stylesheet" href="/style.css" />
+        <link rel="stylesheet" href="/design.css" />
       </head>
       <body>
         <header class="site noprint">
@@ -36,6 +37,7 @@ export function Layout(p: LayoutProps) {
         </main>
         <footer class="site noprint">{name}　　蔵書検索・貸出管理システム</footer>
         {(p.scripts || []).map((s) => <script src={s} defer></script>)}
+        <script src="/design.js" defer></script>
       </body>
     </html>
   );

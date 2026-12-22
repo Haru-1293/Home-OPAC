@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Workers Builds(または手元)からのデプロイ: ビルド変数 → 設定生成 → D1マイグレーション → wrangler deploy
-// 使い方: node scripts/deploy.mjs [--dry-run]
+// 使い方: node scripts/deploy.mjs [--dry-run | --preview]
+//   --preview : 非本番ブランチ用。DESIGN_PREVIEW=1 を付けて `wrangler versions upload`(本番には出ない・マイグレーションなし)
 //   Workers Builds の「デプロイコマンド」には `npm run deploy` を設定してください。
 import { readFileSync, writeFileSync, rmSync, mkdtempSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -9,6 +10,7 @@ import { join } from 'node:path';
 import { collect, render, findDbId, SECRETS } from './deploy-lib.mjs';
 
 const dry = process.argv.includes('--dry-run');
+const preview = process.argv.includes('--preview');
 const GENERATED = 'wrangler.generated.toml';
 const d1Name = process.env.D1_DATABASE_NAME?.trim() || 'opac';
 const workerName = process.env.WORKER_NAME?.trim() || undefined;
@@ -26,6 +28,11 @@ function lookupDbId() {
 }
 
 const { vars, secrets } = collect(process.env);
+if (preview) {
+  // プレビューはブランチ別URLで動くので、本番ドメイン固定の PUBLIC_BASE_URL は外す(シークレットは本番の設定済みの値が共有される)
+  delete vars.PUBLIC_BASE_URL; vars.DESIGN_PREVIEW = '1';
+  for (const k of Object.keys(secrets)) delete secrets[k];
+}
 const template = readFileSync('wrangler.toml', 'utf8');
 const write = (d1Id) => writeFileSync(GENERATED, render(template, { vars, d1Id, d1Name, workerName }));
 
@@ -36,6 +43,16 @@ const googleOk = vars.GOOGLE_CLIENT_ID && secrets.GOOGLE_CLIENT_SECRET, msOk = v
 if (!googleOk && !msOk) console.warn('⚠ Google / Microsoft のOAuthクライアント(ID+シークレット)がどちらもビルド変数にありません。初回の管理者ログインにはどちらか一方が必要です(パスキーは先にログインしてから追加します)');
 if (!vars.PUBLIC_BASE_URL) console.warn('⚠ PUBLIC_BASE_URL 未設定: 招待メールのURLは受信リクエストのオリジンから生成されます');
 
+const branch = (process.env.WORKERS_CI_BRANCH || 'preview').replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 40);
+if (preview) {
+  const id = lookupDbId();
+  if (!id) { console.error('✖ プレビュー用に D1 の database_id が必要です。本番を一度デプロイするか、D1_DATABASE_ID ビルド変数を設定してください'); process.exit(1); }
+  write(id);
+  console.log(`▶ プレビューをアップロード(ブランチ: ${branch}, D1は本番と共有・読み取りのみ)`);
+  wrangler(['versions', 'upload', '-c', GENERATED, '--tag', branch, '--message', `design preview ${branch}`]);
+  console.log('✔ プレビュー完了(ダッシュボードのビルド結果にプレビューURLが出ます)');
+  process.exit(0);
+}
 const migrate = () => wrangler(['d1', 'migrations', 'apply', 'DB', '--remote', '-c', GENERATED]);
 let secretsDir;
 try {

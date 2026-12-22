@@ -10,6 +10,8 @@ import { coverCandidates, fetchCover, isAllowedCoverUrl, PLACEHOLDER_SVG } from 
 import { formatControl, parseControl } from '../lib/control';
 import { csvEscape } from '../lib/csv';
 import { shelfName } from '../lib/circulation';
+import { HomeView, NDC_LABELS } from '../views/home';
+import { DEMO_BOOKS, DEMO_LOANS, DEMO_NDC, coverDataUri, type BookCard, type LoanRow } from '../lib/demo';
 
 export const pub = new Hono<AppEnv>();
 const PAGE_SIZE = 20;
@@ -18,10 +20,10 @@ const L = (c: any, title: string, active: any, children: any, scripts?: string[]
   c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active={active} appName={c.env.APP_NAME} scripts={scripts} {...flash(c)}>{children}</Layout>);
 
 // ---------- 検索 ----------
-interface Q { q: string; title: string; author: string; publisher: string; isbn: string; op: 'and' | 'or'; avail: boolean; sort: string; page: number }
+interface Q { q: string; title: string; author: string; publisher: string; isbn: string; op: 'and' | 'or'; ndc: string; avail: boolean; sort: string; page: number }
 export function parseQuery(url: URL): Q {
   const g = (k: string) => (url.searchParams.get(k) || '').trim().slice(0, 200);
-  return { q: g('q'), title: g('title'), author: g('author'), publisher: g('publisher'), isbn: g('isbn'), op: g('op') === 'or' ? 'or' : 'and', avail: g('avail') === '1', sort: g('sort') || 'new', page: Math.max(1, parseInt(g('page') || '1', 10) || 1) };
+  return { q: g('q'), title: g('title'), author: g('author'), publisher: g('publisher'), isbn: g('isbn'), op: g('op') === 'or' ? 'or' : 'and', ndc: /^\d$/.test(g('ndc')) ? g('ndc') : '', avail: g('avail') === '1', sort: g('sort') || 'new', page: Math.max(1, parseInt(g('page') || '1', 10) || 1) };
 }
 /** 公開OPAC用の検索SQL。所蔵(除籍除く)のある書誌のみ */
 export function buildSearch(q: Q): { where: string; binds: (string | number)[]; order: string } {
@@ -45,6 +47,7 @@ export function buildSearch(q: Q): { where: string; binds: (string | number)[]; 
   if (q.publisher) groups.push(anyOf(['m.publisher'], q.publisher));
   if (q.isbn) { const n = normalizeIsbn(q.isbn); if (n) { binds.push(n); groups.push('m.isbn13=?'); } else groups.push(anyOf(['m.isbn13'], q.isbn.replace(/[-\s]/g, ''))); }
   if (groups.length) conds.push('(' + groups.join(q.op === 'or' ? ' OR ' : ' AND ') + ')');
+  if (q.ndc) { conds.push("m.ndc LIKE ? ESCAPE '\\'"); binds.push(q.ndc + '%'); }
   if (q.avail) conds.push("EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status='available')");
   const order = ({ title: 'COALESCE(m.title_kana,m.title)', author: 'm.authors', pubdate: 'm.pub_date DESC', new: 'm.created_at DESC' } as Record<string, string>)[q.sort] ?? 'm.created_at DESC';
   return { where: conds.join(' AND '), binds, order: order + ', m.id' };
@@ -265,41 +268,27 @@ pub.get('/invite/admin', async (c) => {
 
 // ---------- トップ ----------
 pub.get('/', async (c) => {
-  const user = c.get('user');
-  const news = (await c.env.DB.prepare(`${SEARCH_SELECT} WHERE EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') ORDER BY m.created_at DESC, m.id LIMIT 6`).all<any>()).results;
-  const my = user ? (await c.env.DB.prepare("SELECT (SELECT COUNT(*) FROM loans WHERE user_id=? AND returned_at IS NULL) loans, (SELECT COUNT(*) FROM reservations WHERE user_id=? AND status IN ('waiting','ready')) resv, (SELECT COUNT(*) FROM reservations WHERE user_id=? AND status='ready') ready").bind(user.id, user.id, user.id).first<any>()) : null;
-  const myLoans = user ? (await c.env.DB.prepare(`SELECT i.control_number,m.title,l.due_date FROM loans l JOIN items i ON i.id=l.item_id LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE l.user_id=? AND l.returned_at IS NULL ORDER BY l.due_date LIMIT 5`).bind(user.id).all<any>()).results : [];
-  const T = ({ href, t, s }: { href: string; t: string; s: string }) => <a class="tile" href={href}><strong>{t}</strong><small>{s}</small><span class="arrow">→</span></a>;
-  return L(c, 'ホーム', '', (<>
-    <section class="search-hero"><div class="hero-inner">
-      <p class="hero-label">蔵書を探す</p><h1>本と、もう一度出会う。</h1><p class="hero-copy">書名、著者名、ISBNから。あなたの図書室にある一冊を探せます。</p>
-      <form class="hero-search" method="get" action="/catalog"><input name="q" aria-label="蔵書検索" placeholder="書名・著者・ISBN" required /><button type="submit">検索する</button></form>
-      <div class="hero-links"><a href="/catalog?sort=new">新しく登録した本</a><a href={user ? '/my-library#loans' : '/login'}>貸出・返却</a><a href={user ? '/my-library#wishlist' : '/login'}>気になった本</a></div>
-    </div></section>
-    {user ? (<div class="welcome"><div><span class="eyebrow">MY LIBRARY</span><h2>{user.role === 'admin' ? '図書室の管理と、あなたの読書' : 'おかえりなさい'}</h2>
-      <p>{user.role === 'admin' ? '管理者も通常の利用者と同じように、本を借りたり予約したりできます。' : '貸出・予約状況を確認し、次に読みたい本を探せます。'}</p></div>
-      <span class="role">ログイン中:{user.role === 'admin' ? '管理者' : '一般利用者'}</span></div>)
-      : (<div class="welcome"><div><span class="eyebrow">WELCOME</span><h2>ご利用の方はログインしてください</h2><p>蔵書の検索はログインなしでご利用いただけます。予約・貸出状況の確認にはログインが必要です。</p></div><a class="primary sans" href="/login">ログイン</a></div>)}
-    <div class="wrap">
-      {user && my && (<>
-        <h2 class="section-title">マイライブラリ</h2>
-        <div class="grid">
-          <T href="/my-library#loans" t="貸出中の本" s={`現在 ${my.loans} 冊`} /><T href="/my-library#reservations" t="予約した本" s={`予約 ${my.resv} 件(受取可能 ${my.ready} 件)`} /><T href="/my-library#card" t="貸出カード" s="貸出カードを表示" />
-          <T href="/my-library#wishlist" t="気になった本" s="読みたい本を保存して管理" /><T href="/catalog" t="蔵書検索" s="書名・著者・ISBNで本を探す" /><T href="/my-library#settings" t="利用者設定" s="連携アカウントとセッション" />
-        </div>
-        {user.role === 'admin' && (<><h2 class="section-title">図書室の管理</h2><div class="grid">
-          <T href="/admin/circulation" t="貸出・返却・延長" s="利用者カードと資料を連続読み取り" /><T href="/admin/catalog" t="書誌・所蔵管理" s="ISBN登録・CSV一括登録・除籍" /><T href="/admin/bookmarks" t="管理しおり" s="管理番号の発行・一括印刷" />
-          <T href="/admin/locate" t="資料の所在確認" s="管理コードから棚・段を確認" /><T href="/admin/shelves" t="棚の追加・編集" s="棚種・棚番・段数" /><T href="/admin/invites" t="招待" s="利用者コード・管理者招待" />
-          <T href="/admin/users" t="利用者管理" s="利用者情報と権限の管理" /><T href="/admin/mail" t="メール配信" s="Gmail・Microsoft・SMTPから送信" /><T href="/admin/settings" t="設定" s="貸出期間・登録方式" />
-        </div></>)}
-        <div class="two"><section class="box"><h2>貸出中の資料</h2><ul class="list">{myLoans.length === 0 && <li class="muted">貸出中の資料はありません。</li>}
-          {myLoans.map((l) => <li><span>{l.title}<br /><span class="muted">{formatControl(l.control_number)} / 返却期限:{l.due_date}</span></span><span class={`badge ${l.due_date < new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) ? 'bad' : 'loan'}`}>{l.due_date < new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) ? '期限超過' : '貸出中'}</span></li>)}</ul></section>
-          <section class="box"><h2>お知らせ</h2><ul class="list">{my.ready > 0 && <li>受取可能な予約が {my.ready} 件あります。</li>}<li>返却期限や予約の通知をここに表示します。</li></ul></section></div>
-      </>)}
-      <h2 class="section-title">新着資料</h2>
-      {news.length === 0 ? <p class="sans muted">まだ資料が登録されていません。</p> : news.map((r) => (
-        <div class="result"><a href={`/books/${r.id}`}><img class="cover" src={`/cover/${r.id}`} alt="" loading="lazy" width="84" height="120" /></a>
-          <div><h3><a href={`/books/${r.id}`}>{r.title}</a></h3><div class="meta">{r.authors}{r.publisher ? ` / ${r.publisher}` : ''}</div></div>
-          <div class="sans">{r.avail > 0 ? <span class="badge">貸出可能</span> : <span class="badge loan">貸出中</span>}</div></div>))}
-    </div></>));
+  const db = c.env.DB;
+  // デザイン確認用プレビュー(DESIGN_PREVIEW=1 のときだけ有効。?as=member|admin で表示状態を切り替え、?demo=1 でサンプル蔵書)
+  const preview = c.env.DESIGN_PREVIEW === '1';
+  const asParam = preview ? c.req.query('as') : null;
+  let user = c.get('user');
+  if (preview && !user && (asParam === 'member' || asParam === 'admin')) user = { id: 'demo', displayName: asParam === 'admin' ? '管理者(表示例)' : '利用者(表示例)', email: null, role: asParam, cardId: 'UDEMOCARD234' };
+  const newsRows = (await db.prepare(`${SEARCH_SELECT} WHERE EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') ORDER BY m.created_at DESC, m.id LIMIT 12`).all<any>()).results;
+  const useDemo = preview && (newsRows.length === 0 || c.req.query('demo') === '1');
+  const news: BookCard[] = useDemo ? DEMO_BOOKS : newsRows.map((r) => ({ id: r.id, title: r.title, authors: r.authors, publisher: r.publisher, avail: r.avail, total: r.total, cover: `/cover/${r.id}` }));
+  const real = c.get('user');
+  const my = real ? (await db.prepare("SELECT (SELECT COUNT(*) FROM loans WHERE user_id=?) loans, (SELECT COUNT(*) FROM reservations WHERE user_id=? AND status IN ('waiting','ready')) resv, (SELECT COUNT(*) FROM reservations WHERE user_id=? AND status='ready') ready").bind(real.id, real.id, real.id).first<any>()) : null;
+  let loans: LoanRow[] = [], myStats = my ? { loans: 0, resv: my.resv, ready: my.ready } : null;
+  const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  if (real) {
+    const rows = (await db.prepare(`SELECT i.control_number,m.id mid,m.title,m.authors,l.due_date FROM loans l JOIN items i ON i.id=l.item_id LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE l.user_id=? AND l.returned_at IS NULL ORDER BY l.due_date LIMIT 5`).bind(real.id).all<any>()).results;
+    loans = rows.map((l) => ({ control: formatControl(l.control_number), title: l.title ?? '', due: l.due_date, overdue: l.due_date < today, cover: l.mid ? `/cover/${l.mid}` : coverDataUri(l.title ?? '') }));
+    myStats = { loans: loans.length, resv: my.resv, ready: my.ready };
+  } else if (user) { loans = DEMO_LOANS; myStats = { loans: 2, resv: 1, ready: 1 }; }
+  const ndcRows = (await db.prepare("SELECT substr(m.ndc,1,1) d, COUNT(*) n FROM manifestations m WHERE m.ndc GLOB '[0-9]*' AND EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') GROUP BY d").all<{ d: string; n: number }>()).results;
+  const ndc = NDC_LABELS.map((label, i) => ({ digit: String(i), label, count: useDemo ? DEMO_NDC[i] : (ndcRows.find((r) => r.d === String(i))?.n ?? 0) }));
+  const totalBooks = useDemo ? 187 : (await db.prepare("SELECT COUNT(*) n FROM items WHERE status<>'withdrawn' AND manifestation_id IS NOT NULL").first<{ n: number }>())?.n ?? 0;
+  if (user && !real) c.set('user', user);
+  return L(c, 'ホーム', '', <HomeView d={{ user, csrf: c.get('csrf'), appName: c.env.APP_NAME || '私の図書室', news, my: myStats, loans, ndc, totalBooks, demo: useDemo }} />);
 });

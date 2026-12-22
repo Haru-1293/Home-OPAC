@@ -99,3 +99,22 @@ test/                 単体・統合テスト(+ e2e/ パスキーE2E)(node:sqli
 実施済み: `tsc --noEmit`、`vitest`(ISBN・Code 128・CSV・暗号、貸出/返却/予約/延長・棚・検索の SQL 統合テスト 37 件)、`wrangler deploy --dry-run`、wrangler local での主要画面・API の手動確認。
 
 **未確認(実環境での確認が必要)**: 実機(iPhone/Android/Windows Hello等)でのパスキー、Workers Builds 上での実デプロイ(D1の自動作成、`--secrets-file`、ビルドトークンの権限)、Google / Microsoft ログインと管理者招待の実フロー、外部書誌 API・書影の実取得、メール送信(SMTP / Gmail / Graph)、カメラによる QR 読み取りの実機動作、Code 128 の HID リーダー実機読み取り、印刷レイアウトの実寸、Cloudflare 本番環境での D1 の動作と無料枠の制限。
+
+
+## デザイン案のプレビュー(designブランチ)
+
+トップページのデザイン案を `design/*` ブランチに置いています(本番の `main` には影響しません)。
+
+| ブランチ | 案 |
+|---|---|
+| `design/a-shelf` | 書架 |
+| `design/b-catalogue` | 目録 |
+| `design/c-pocket` | アプリ風 |
+| `design/d-reading-room` | 夜の閲覧室 |
+
+Cloudflare で見るには、Workers Builds の **非本番ブランチのデプロイコマンド** を `npm run preview` に変更してください(既定の `npx wrangler versions upload` だと変数・D1が付かず動きません)。
+ブランチをpushするとビルドされ、ダッシュボードのビルド結果にブランチ別のプレビューURLが出ます(「Branch builds」と「Preview URLs」を有効に)。
+
+- プレビューは本番のD1を共有し、読み取りのみです。蔵書が空でも `?demo=1` でサンプルの本が出ます。
+- ログイン後の見た目は `?as=member` / `?as=admin` で確認できます(プレビュー環境のみ有効・実データには触れません)。
+- 気に入った案は「これを反映して」と伝えてもらえれば main に取り込みます。
