@@ -152,7 +152,20 @@ admin.get('/admin/catalog', async (c) => {
   const csrf = c.get('csrf');
   return AL(c, '書誌・所蔵管理', (
     <Page><span class="eyebrow">CATALOG ADMIN</span><h1 class="pt">書誌・所蔵管理</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a>　<a href="/admin/import" style="text-decoration:underline">CSV一括登録</a></p>
-      <div class="box sans"><h2>ISBNから所蔵を登録</h2>
+      <div class="box sans" id="batch"><h2>連続登録(カメラ・バーコードリーダー)</h2>
+        <p class="muted" style="font-size:13px;margin-top:0">本の裏表紙のバーコード(978・979から始まる上段)を次々に読み取って一覧に追加し、確認してからまとめて登録します。USBなどのバーコードリーダーは、下の入力欄にカーソルを置いて読み取ってください(読み取るたびに一覧へ追加されます)。</p>
+        <div class="scan"><div>
+          <button class="secondary" type="button" id="isbnCamBtn">カメラで読み取る</button>
+          <div id="isbnCamWrap" class="cam wide" hidden><video id="isbnVideo" playsinline muted></video><div class="frame wide"></div></div>
+          <p id="isbnHint" class="muted" role="status" style="font-size:12px;min-height:1.6em"></p>
+          <label class="f">手入力・リーダー読み取り<input type="text" id="isbnHid" inputmode="numeric" autocomplete="off" placeholder="ISBNを入力して Enter" /></label>
+          <div class="row" style="margin-top:12px"><label class="f" style="min-width:160px">棚(全冊共通・任意)<select id="bShelf"><option value="">未設定</option>{shelves.map((s) => <option value={s.id}>{s.kind}{s.number}({s.tiers}段)</option>)}</select></label>
+            <label class="f" style="width:100px">段<input type="number" id="bTier" min={1} max={99} /></label></div>
+        </div><div>
+          <table class="t scanlist"><thead><tr><th>ISBN</th><th>状態</th><th></th></tr></thead><tbody id="isbnList"><tr class="empty"><td colspan={3} class="muted">まだ読み取っていません</td></tr></tbody></table>
+          <div class="row" style="margin-top:12px"><button class="primary" type="button" id="isbnGo" disabled>まとめて登録</button><button class="secondary" type="button" id="isbnClear" disabled>一覧を空にする</button><span id="isbnSum" class="muted" style="font-size:13px"></span></div>
+        </div></div></div>
+      <div class="box sans"><h2>ISBNから所蔵を登録(1冊ずつ)</h2>
         <form method="post" action="/admin/catalog/register" class="stack" style="max-width:none;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));align-items:end"><Csrf token={csrf} />
           <label class="f">ISBN(10/13桁)<input type="text" name="isbn" required placeholder="978-4-00-310101-8" /></label>
           <label class="f">管理番号(空欄で自動採番 / 先行発行済みのしおり番号も可)<input type="text" name="control" placeholder="B000001" /></label>
@@ -165,7 +178,7 @@ admin.get('/admin/catalog', async (c) => {
       <div class="tablewrap"><table class="t"><thead><tr><th>書名</th><th>著者</th><th>ISBN</th><th>所蔵</th><th></th></tr></thead><tbody>
         {rows.map((r) => <tr><td><a href={`/books/${r.id}`}>{r.title}</a></td><td>{r.authors}</td><td>{r.isbn13}</td><td>{r.n}冊</td><td><a class="secondary small" href={`/admin/books/${r.id}`}>所蔵一覧・編集</a></td></tr>)}</tbody></table></div>
       <div class="pager">{page > 1 && <a class="secondary" href={`/admin/catalog?q=${encodeURIComponent(q)}&page=${page - 1}`}>前へ</a>}{rows.length === 30 && <a class="secondary" href={`/admin/catalog?q=${encodeURIComponent(q)}&page=${page + 1}`}>次へ</a>}</div>
-    </Page>));
+    </Page>), ['/scanner.js', '/isbnbatch.js']);
 });
 /** 所蔵(冊子)を1件登録。管理番号が先行発行済み(書誌未登録)ならそのしおりに紐付け */
 export async function registerItem(db: D1Database, manifestationId: string, control: number | null, shelfId: string | null, tier: number | null): Promise<{ ok: true; control: number } | { ok: false; error: string }> {
@@ -189,22 +202,37 @@ export async function registerItem(db: D1Database, manifestationId: string, cont
   catch { return { ok: false, error: `${formatControl(n)} は既に使われています` }; }
   return { ok: true, control: n };
 }
-admin.post('/admin/catalog/register', async (c) => {
-  const f = await c.req.parseBody(), db = c.env.DB, u = c.get('user')!;
-  const isbn = normalizeIsbn(String(f.isbn ?? '')); if (!isbn) return go(c, '/admin/catalog', undefined, 'ISBNが正しくありません(10桁/13桁・チェックディジットを検証しています)');
+/** ISBNから書誌を用意して所蔵を1件登録(フォーム登録・連続登録で共用) */
+async function registerByIsbn(db: D1Database, f: { isbn: string; control?: string; shelf_id?: string; tier?: string | number; manual_title?: string }): Promise<{ ok: true; control: number; mid: string; title: string } | { ok: false; error: string }> {
+  const isbn = normalizeIsbn(String(f.isbn ?? '')); if (!isbn) return { ok: false, error: 'ISBNが正しくありません(10桁/13桁・チェックディジットを検証しています)' };
   const ctlRaw = String(f.control ?? '').trim(); const ctl = ctlRaw ? parseControl(ctlRaw) : null;
-  if (ctlRaw && !ctl) return go(c, '/admin/catalog', undefined, '管理番号の形式が正しくありません');
+  if (ctlRaw && !ctl) return { ok: false, error: '管理番号の形式が正しくありません' };
   let mid: string | null = (await db.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string }>())?.id ?? null;
   if (!mid) {
     const b = await lookupIsbn(isbn);
     if (b) mid = await upsertManifestation(db, b);
     else if (String(f.manual_title ?? '').trim()) mid = await upsertManifestation(db, { isbn13: isbn, title: String(f.manual_title).trim().slice(0, 200), authors: '', publisher: '', source: '手入力' });
-    else return go(c, '/admin/catalog', undefined, '書誌を取得できませんでした。書名を手入力して登録してください');
+    else return { ok: false, error: '書誌を取得できませんでした。書名を手入力して登録してください' };
   }
   const tier = f.tier ? parseInt(String(f.tier), 10) : null;
   const r = await registerItem(db, mid, ctl, String(f.shelf_id ?? '') || null, tier);
+  if (!r.ok) return r;
+  const title = (await db.prepare('SELECT title FROM manifestations WHERE id=?').bind(mid).first<{ title: string }>())?.title ?? '';
+  return { ok: true, control: r.control, mid, title };
+}
+admin.post('/admin/catalog/register', async (c) => {
+  const f = await c.req.parseBody(), db = c.env.DB, u = c.get('user')!;
+  const r = await registerByIsbn(db, f as any);
   if (!r.ok) return go(c, '/admin/catalog', undefined, r.error);
-  await audit(db, u, 'item_register', mid, { control: r.control }); return go(c, '/admin/catalog', `${formatControl(r.control)} を登録しました`);
+  await audit(db, u, 'item_register', r.mid, { control: r.control }); return go(c, '/admin/catalog', `${formatControl(r.control)} を登録しました`);
+});
+/** 連続登録(カメラ/リーダー)から1冊ずつ呼ばれるJSON API。管理番号は自動採番 */
+admin.post('/admin/catalog/register-one', async (c) => {
+  const u = c.get('user')!; let f: any; try { f = await c.req.json(); } catch { return c.json({ ok: false, error: '不正なリクエストです' }, 400); }
+  const r = await registerByIsbn(c.env.DB, { isbn: String(f.isbn ?? ''), shelf_id: String(f.shelf_id ?? ''), tier: f.tier ? String(f.tier) : '', manual_title: String(f.manual_title ?? '') });
+  if (!r.ok) return c.json(r, 200);
+  await audit(c.env.DB, u, 'item_register', r.mid, { control: r.control, via: 'batch' });
+  return c.json({ ok: true, control: formatControl(r.control), title: r.title });
 });
 admin.get('/admin/books/:id', async (c) => {
   const id = c.req.param('id'), csrf = c.get('csrf');

@@ -99,3 +99,13 @@ test/                 単体・統合テスト(+ e2e/ パスキーE2E)(node:sqli
 実施済み: `tsc --noEmit`、`vitest`(ISBN・Code 128・CSV・暗号、貸出/返却/予約/延長・棚・検索の SQL 統合テスト 37 件)、`wrangler deploy --dry-run`、wrangler local での主要画面・API の手動確認。
 
 **未確認(実環境での確認が必要)**: 実機(iPhone/Android/Windows Hello等)でのパスキー、Workers Builds 上での実デプロイ(D1の自動作成、`--secrets-file`、ビルドトークンの権限)、Google / Microsoft ログインと管理者招待の実フロー、外部書誌 API・書影の実取得、メール送信(SMTP / Gmail / Graph)、カメラによる QR 読み取りの実機動作、Code 128 の HID リーダー実機読み取り、印刷レイアウトの実寸、Cloudflare 本番環境での D1 の動作と無料枠の制限。
+
+
+## ISBNの連続登録(カメラ・バーコードリーダー)
+
+管理 > 書誌・所蔵管理 の「連続登録」で、本の裏表紙のISBNバーコード(978/979)をカメラやUSBリーダーで次々に読み取り、一覧で確認してから1冊ずつ登録します(管理番号は自動採番、棚・段は全冊共通で任意指定)。
+
+- カメラ: 対応ブラウザは標準の `BarcodeDetector`(EAN-13)、非対応(iOS Safari等)は同梱の ZXing(`public/zxing.js`、Apache-2.0)で読み取ります。2段バーコードはISBN側(上段)だけを拾い、別々のISBNが複数見えているときは確定しません。
+- 同じ本が映り続けても追加は1回。同じISBNを一覧に二重に入れることもできません(同じ本を2冊登録するときは一覧を空にしてから)。
+- 一覧はタブ内(sessionStorage)に保持され、リロードしても残ります。登録済みの行は再実行しても二重登録されません。
+- E2E: `FAKE_CAM=<バーコード動画.y4m> node test/e2e/isbn-camera.e2e.cjs`(Chromiumの偽カメラで読み取り〜登録まで確認)。実機カメラでの読み取り精度は未検証です。

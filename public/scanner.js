@@ -72,6 +72,71 @@
     tick();
     return { stop() { stopped = true; stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; } };
   }
+
+  /* ---- ISBN(EAN-13)バーコード: 横長の枠内のみ・複数の別ISBNが見えたら確定しない ---- */
+  function isbnOk(v) {
+    if (!/^97[89]\d{10}$/.test(v)) return false;
+    let sum = 0; for (let i = 0; i < 12; i++) sum += Number(v[i]) * (i % 2 ? 3 : 1);
+    return (10 - (sum % 10)) % 10 === Number(v[12]);
+  }
+  function loadZxing() {
+    return new Promise((res, rej) => {
+      if (window.ZXing) return res(window.ZXing);
+      const s = document.createElement('script'); s.src = '/zxing.js'; s.onload = () => res(window.ZXing); s.onerror = rej; document.head.appendChild(s);
+    });
+  }
+  async function startIsbnCamera(video, onIsbn, hooks) {
+    hooks = hooks || {};
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    video.srcObject = stream; await video.play();
+    // 焦点が合うまで連続オートフォーカスを要求(対応端末のみ)
+    try { const tr = stream.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {}; if (caps.focusMode && caps.focusMode.includes('continuous')) await tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) { /* 非対応 */ }
+    let detector = null;
+    if ('BarcodeDetector' in window) { try { const f = await BarcodeDetector.getSupportedFormats(); if (f.includes('ean_13')) detector = new BarcodeDetector({ formats: ['ean_13'] }); } catch (e) { /* フォールバックへ */ } }
+    const Z = detector ? null : await loadZxing();
+    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let reader = null;
+    if (Z) { reader = new Z.MultiFormatReader(); const h = new Map(); h.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13]); h.set(Z.DecodeHintType.TRY_HARDER, true); reader.setHints(h); }
+    function zxDecode(sx, sy, sw, sh) {
+      const w = Math.min(1100, Math.round(sw)), hgt = Math.max(1, Math.round(sh * (w / sw)));
+      canvas.width = w; canvas.height = hgt; ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, hgt);
+      const d = ctx.getImageData(0, 0, w, hgt).data, lum = new Uint8ClampedArray(w * hgt);
+      for (let i = 0, j = 0; i < d.length; i += 4, j++) lum[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+      const src = new Z.RGBLuminanceSource(lum, w, hgt);
+      try { return reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(src))).getText(); } catch (e) { return null; }
+    }
+    let stopped = false, busy = false, last = '', lastAt = 0;
+    async function tick() {
+      if (stopped) return;
+      if (!busy && video.videoWidth) {
+        busy = true;
+        try {
+          // 画面に見えている範囲(object-fit:cover)を動画座標に直し、その中央の横長枠を使う
+          const vw = video.videoWidth, vh = video.videoHeight, er = video.clientWidth / Math.max(1, video.clientHeight);
+          let vis = { x: 0, y: 0, w: vw, h: vh };
+          if (vw / vh > er) { vis.w = vh * er; vis.x = (vw - vis.w) / 2; } else { vis.h = vw / er; vis.y = (vh - vis.h) / 2; }
+          const fr = { x: vis.x + vis.w * 0.05, y: vis.y + vis.h * 0.25, w: vis.w * 0.9, h: vis.h * 0.5 };
+          let isbns = [];
+          if (detector) {
+            const found = await detector.detect(video);
+            const inFrame = found.filter((f) => f.cornerPoints && f.cornerPoints.every((p) => p.x >= fr.x && p.x <= fr.x + fr.w && p.y >= fr.y && p.y <= fr.y + fr.h));
+            isbns = inFrame.map((f) => f.rawValue).filter(isbnOk);
+            if (!isbns.length && found.length && hooks.onOutside && !inFrame.length) hooks.onOutside();
+          } else {
+            // 全体 → 上半分 → 下半分の順(2段バーコードのISBN側を拾うため)
+            for (const [dy, hh] of [[0, 1], [0, 0.55], [0.45, 0.55]]) { const t = zxDecode(fr.x, fr.y + fr.h * dy, fr.w, fr.h * hh); if (t && isbnOk(t)) { isbns = [t]; break; } }
+          }
+          const uniq = [...new Set(isbns)];
+          if (uniq.length > 1) { if (hooks.onAmbiguous) hooks.onAmbiguous(); }
+          else if (uniq.length === 1) { const now = Date.now(); if (uniq[0] !== last || now - lastAt > 2500) { last = uniq[0]; lastAt = now; onIsbn(uniq[0]); } else lastAt = now; }
+        } catch (e) { /* フレーム単位の失敗は無視 */ }
+        busy = false;
+      }
+      setTimeout(() => requestAnimationFrame(tick), detector ? 120 : 200);
+    }
+    tick();
+    return { engine: detector ? 'native' : 'zxing', stop() { stopped = true; stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; } };
+  }
   function bindCameraButton(btnId, wrapId, videoId, onText, hooks) {
     const btn = document.getElementById(btnId), wrap = document.getElementById(wrapId), video = document.getElementById(videoId); let cam = null;
     if (!btn) return;
@@ -81,5 +146,5 @@
       catch (e) { wrap.hidden = true; alert('カメラを起動できませんでした。ブラウザのカメラ許可とHTTPS接続をご確認ください。'); }
     });
   }
-  window.Scanner = { parse, attachHid, startCamera, bindCameraButton };
+  window.Scanner = { parse, attachHid, startCamera, bindCameraButton, startIsbnCamera, isbnOk };
 })();

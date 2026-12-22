@@ -95,3 +95,6 @@ dialog.dlg::backdrop{background:#1c2922a0}
 @media(max-width:800px){.hero-inner{padding:48px 22px 56px}.hero-copy{margin-bottom:28px}.hero-search{min-height:65px}.hero-search button{padding:12px 19px}.welcome{flex-direction:column;align-items:start}}
 @media(max-width:530px){.grid{grid-template-columns:1fr}nav.main{margin-left:0;flex-wrap:wrap}.top{gap:15px}.result{grid-template-columns:64px 1fr}.result>:last-child{grid-column:2}.result img.cover{width:64px;height:92px}}
 @media(max-width:480px){.hero-search{padding:5px}.hero-search input{padding:12px;font-size:15px}.hero-search button{font-size:13px;padding:10px 12px}.hero-links{gap:14px;font-size:12px}}
+
+.cam.wide{aspect-ratio:4/3;max-width:440px;margin-top:10px}.frame.wide{left:5%;top:25%;width:90%;height:50%}
+.scanlist tr.ok td{color:var(--ok)}.scanlist tr.busy td{opacity:.6}.scanlist tr.flash td{background:#fff6d6}
