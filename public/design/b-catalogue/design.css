@@ -63,3 +63,14 @@ table.t th{background:#e9edf7}
   .cat-stats{grid-template-columns:repeat(2,1fr)}.adm-grid{grid-template-columns:1fr}
   .new-list a{grid-template-columns:36px 1fr 56px}.na{display:none}
 }
+
+/* 見直し: 見出しの演出をやめ、分類表そのものを主役にする */
+.cat-lead h1{font-size:24px;letter-spacing:0;margin:0 0 6px}
+.cat-count{margin:0 0 18px;color:var(--muted);font-size:14px}
+.cat-top{padding-top:32px;gap:48px}
+.cls{grid-template-columns:36px 1fr auto;padding:10px 4px;align-items:center}
+.cls-d{font-size:22px;color:var(--ink);letter-spacing:0}.cls-l{font-size:17px}.cls-n{font-size:16px}.cls-bar{display:none}
+.cls:hover,.cls:focus-visible{background:#e9edf7;color:var(--ink)}.cls:hover .cls-d,.cls:focus-visible .cls-d{color:var(--ink)}.cls:hover .cls-n small{color:var(--muted)}
+.cat-stats dd{font-size:26px}.cat-stats dd.txt{font-size:18px}
+.cat-sub a{border-bottom-color:var(--blue);color:var(--blue)}
+.cat-search button{background:var(--blue)}

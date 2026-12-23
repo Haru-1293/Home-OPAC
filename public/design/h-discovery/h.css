@@ -1,0 +1,12 @@
+/* daisyUI 5(corporateテーマ)のコンポーネント。レイアウトの補助だけ自前で書く */
+body{margin:0;background:var(--color-base-200);font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Noto Sans JP","Noto Sans CJK JP",system-ui,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:28px 20px 40px}
+.search{background:var(--color-base-100);border:1px solid var(--color-base-300);border-radius:var(--radius-box);padding:8px 20px 18px;margin-bottom:24px}
+.search .tabs{margin-bottom:14px}.search p{margin:10px 0 0}
+.grid2{display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px;align-items:start}
+.sec{font-size:17px;font-weight:700;margin:0 0 10px}.sec+ul+p+.sec,.list+p+.sec{margin-top:28px}
+.newsl{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.menu li a{justify-content:space-between}
+.w-full{width:100%}.hidden{display:none}.text-sm{font-size:.875rem}.text-xs{font-size:.75rem}.text-base{font-size:1rem}.text-lg{font-size:1.125rem}.font-semibold{font-weight:600}.mb-4{margin-bottom:1rem}.mt-2{margin-top:.5rem}.p-0{padding:0}.p-2{padding:.5rem}.p-4{padding:1rem}.px-1{padding-inline:.25rem}.px-4{padding-inline:1rem}.gap-2{gap:.5rem}.size-12{width:3rem;height:3rem}.object-cover{object-fit:cover}.opacity-70{opacity:.7}.opacity-60{opacity:.6}.border{border:1px solid}.border-b{border-bottom:1px solid}.border-base-300{border-color:var(--color-base-300)}.bg-base-100{background:var(--color-base-100)}.rounded-box{border-radius:var(--radius-box)}.z-10{z-index:10}.w-56{width:14rem}.p-4.footer{padding:1rem}
+@media(min-width:768px){.md\:flex{display:flex}}
+@media(max-width:800px){.grid2{grid-template-columns:1fr}}

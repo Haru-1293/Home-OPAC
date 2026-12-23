@@ -1,0 +1,8 @@
+/* Bootstrap 5.3 をそのまま使い、色とフォントだけ調整 */
+:root{--bs-primary:#1f4e79;--bs-primary-rgb:31,78,121;--bs-link-color:#1f4e79;--bs-link-color-rgb:31,78,121;--bs-link-hover-color:#143453;--bs-body-font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Noto Sans JP","Noto Sans CJK JP",system-ui,sans-serif;--bs-body-bg:#f5f6f8}
+.navbar{background:#1f4e79}
+.btn-primary{--bs-btn-bg:#1f4e79;--bs-btn-border-color:#1f4e79;--bs-btn-hover-bg:#173b5c;--bs-btn-hover-border-color:#143453;--bs-btn-active-bg:#143453}
+.nav-underline{--bs-nav-underline-link-active-color:#1f4e79}
+.nav-link.active{border-bottom-color:#1f4e79!important}
+.list-group-item img{object-fit:cover;flex:none}
+.card,.list-group-item{--bs-border-color:#d4d9e0}

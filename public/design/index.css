@@ -3,13 +3,13 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Noto Sans JP","Noto Sans CJK JP",system-ui,sans-serif}
 header,main,footer{max-width:1100px;margin:0 auto;padding:0 20px}
 header{padding-top:44px}h1{font-size:clamp(22px,3vw,30px);margin:0 0 8px;font-weight:800}header p{color:var(--muted);margin:0;max-width:60ch}
-main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 28px;padding-top:32px;padding-bottom:20px}
+main{padding-top:20px;padding-bottom:20px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 28px}.grp{font-size:17px;margin:36px 0 4px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .card{display:flex;flex-direction:column;border-top:2px solid var(--ink)}
 .shot{display:block;margin:16px 0 14px;border:1px solid var(--line);overflow:hidden;aspect-ratio:16/10;background:#0001}.shot img{width:100%;height:100%;object-fit:cover;object-position:top;display:block}
 .shot:hover img{filter:brightness(1.04)}
-h2{font-size:20px;margin:0 0 4px}.body p{margin:0 0 10px;color:var(--muted);font-size:14.5px}
+h3{font-size:20px;margin:0 0 4px}.lib{font-size:13px!important}.body p{margin:0 0 10px;color:var(--muted);font-size:14.5px}
 .sw{display:flex;gap:6px;list-style:none;margin:0 0 12px;padding:0}.sw li{width:22px;height:22px;border-radius:50%}
 .go{display:flex;gap:8px;flex-wrap:wrap}.go a{color:var(--ink);text-decoration:none;border:1px solid var(--ink);padding:6px 16px;border-radius:999px;font-size:14px;font-weight:600}.go a:hover{background:var(--ink);color:var(--bg)}
 a:focus-visible{outline:3px solid #2f6bff;outline-offset:3px}
 footer{padding-top:12px;padding-bottom:48px;color:var(--muted);font-size:13px}
-@media(max-width:760px){main{grid-template-columns:1fr}}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}

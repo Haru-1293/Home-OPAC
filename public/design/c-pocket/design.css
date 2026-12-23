@@ -65,3 +65,11 @@ footer.site{display:none}
 @media(min-width:900px){body{padding-bottom:0}.tabbar{display:none}nav.main{display:flex}nav.main a{font-weight:600}.app{padding-top:30px}.top{padding:10px 24px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 .hero-search button,.gold{color:#fff}
+
+/* 見直し: 単色のリング、1セットのアイコン(Lucide)、ぼかしと影を最小に */
+.ring{background:#cfd8d5}.story.on .ring{background:var(--g)}
+.face svg{stroke:var(--g);stroke-width:2}
+.tabbar{background:#fff;backdrop-filter:none}
+.bk-cover{box-shadow:none;outline:1px solid #0000001a;outline-offset:-1px}
+.tabbar svg,.pill svg,.cell svg{stroke-width:1.9}
+.avatar{background:var(--g)}

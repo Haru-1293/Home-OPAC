@@ -60,3 +60,13 @@ footer.site{border-color:var(--line);color:#7d9094}
 .hero-search{background:#101c22;border:1px solid #476272;box-shadow:none;border-radius:2px}
 .hero-search input{background:transparent;color:var(--ink)}
 .shelf-nav{margin-bottom:44px}
+
+/* 見直し: 光の演出・文字の発光・カーソル追従をやめ、暗い配色だけを残す */
+.lamp{background:var(--bg)}
+.lamp-in{max-width:1160px;text-align:left;padding:36px 24px 30px}
+.lamp h1{font-size:24px;font-weight:600;letter-spacing:.02em;text-shadow:none;margin:0 0 16px}
+.lamp-search{margin:0;max-width:680px;background:#101c22;border:1px solid #476272;border-bottom-color:var(--lamp)}
+.lamp-search:focus-within{box-shadow:none;border-color:var(--lamp)}
+.cv:hover .cv-img,.cv:focus-visible .cv-img{transform:none;box-shadow:0 0 0 2px var(--lamp)}
+.cv-img{box-shadow:none;transition:none}
+.lamp-sub{margin-top:10px}

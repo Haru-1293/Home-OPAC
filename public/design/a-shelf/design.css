@@ -77,3 +77,12 @@ h2.section-title{font-family:inherit;font-size:17px;font-weight:700;border-botto
 }
 @media(prefers-reduced-motion:reduce){.spine{transition:none}}
 .hero-search button,.gold{color:#fff}
+
+/* 見直し: 装飾を減らし、実在の書棚の見た目に寄せる */
+.room-head{display:flex;align-items:baseline;gap:12px 28px;flex-wrap:wrap}
+.shelf-search{margin:0;flex:0 1 520px;width:100%}.room-count{text-align:left;margin:0 0 26px;flex:1 1 auto}.room-head{margin-bottom:6px}
+.plank{background:var(--wood);box-shadow:0 6px 8px -6px #1d2b2780}
+.spine{box-shadow:none;background:var(--c)}.spine:hover,.spine:focus-visible,.spine.on{transform:translateY(-8px)}
+.slip{transform:none!important;box-shadow:none;border:0;border-left:4px solid #b9ae93;background:var(--paper)}
+.sp-slip{transform:translateX(-50%);box-shadow:none}
+.brand{letter-spacing:.06em}
