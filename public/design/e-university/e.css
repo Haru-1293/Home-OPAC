@@ -6,3 +6,35 @@
 .nav-link.active{border-bottom-color:#1f4e79!important}
 .list-group-item img{object-fit:cover;flex:none}
 .card,.list-group-item{--bs-border-color:#d4d9e0}
+
+/* スマホ */
+:root{--m-accent:#1f4e79}
+@media(max-width:767px){
+  .navbar{padding:4px 0}.navbar-toggler{display:none}
+  .navbar .container{flex-wrap:nowrap}
+  .navbar-collapse{display:flex!important;flex-grow:0;margin-left:auto}
+  .navbar-nav.me-auto,.navbar-nav .nav-item.dropdown,.navbar-nav .nav-item:has(>a.nav-link){display:none}
+  .navbar-nav{flex-direction:row;align-items:center;margin:0}
+  .navbar .btn{min-height:40px;display:inline-flex;align-items:center}
+  main.container{padding-top:12px!important}
+  .b-search{padding:12px;margin-bottom:12px!important}
+  .b-search .nav{flex-wrap:nowrap;justify-content:space-between;margin-bottom:8px!important}
+  .b-search .nav-link{min-height:44px;display:flex;align-items:center;padding:0 6px}
+  .b-search .form-control{font-size:16px;min-width:0;padding-left:12px}
+  .b-search .btn{padding-left:18px!important;padding-right:18px!important}
+  .b-search .mt-2 a{display:inline-block;padding:8px 0}
+  .row.g-4{display:flex;flex-direction:column;--bs-gutter-y:0}
+  .row.g-4>div{display:contents}
+  .row.g-4 .b-alert,.row.g-4 .b-my,.row.g-4 .b-admin,.b-new>*,.b-news,.b-class,.b-guide{margin-left:calc(var(--bs-gutter-x)*.5);margin-right:calc(var(--bs-gutter-x)*.5)}
+  .b-alert{order:1}.b-my{order:2}.b-admin{order:3}.b-new>*{order:4}.b-news{order:5;margin-top:12px}.b-class{order:6}.b-guide{order:7;margin-bottom:12px}
+  .my-list{flex-direction:row}
+  .my-list>a{flex:1;flex-direction:column-reverse;align-items:center;gap:2px;font-size:13px;border-width:0!important}
+  .my-list>a+a{border-left-width:1px!important}
+  .my-list .badge{font-size:20px;background:none!important;color:var(--m-accent)!important;padding:0}
+  .b-new .list-group-item:nth-child(n+6){display:none!important}
+  .b-new .list-group-item{padding:10px 12px}
+  .b-news a{display:inline-block;padding:4px 0}
+  .cls-list{display:grid;grid-template-columns:1fr 1fr}
+  .cls-list>a{min-height:48px;align-items:center;border-width:0 0 1px!important;border-radius:0!important}
+  .cls-list>a:nth-child(odd){border-right-width:1px!important}
+}

@@ -5,3 +5,45 @@ body{background:#f6f7f7}
 .panel-block img{object-fit:cover}.panel-icon{width:2em;margin-right:8px}
 .hero .field{max-width:720px}
 .hero-body{padding-top:1.5rem;padding-bottom:1.5rem}
+
+/* スマホ */
+:root{--m-accent:#0b6e62}
+@media(max-width:767px){
+  .navbar{min-height:52px}
+  .navbar .container{display:flex;align-items:center;justify-content:space-between}
+  .navbar-menu,.navbar-menu.is-active{display:block;box-shadow:none;padding:0;background:transparent}
+  .navbar-start,.navbar-end>.navbar-item:not(:last-child){display:none}
+  .navbar-end .navbar-item{padding:6px 12px}
+  .hero-body{padding:14px 12px}
+  .hero .title{font-size:1.15rem;margin-bottom:10px}
+  .hero .field.has-addons{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:8px}
+  .hero .control.sel{grid-column:1/-1}.hero .control.sel .select,.hero .control.sel select{width:100%}
+  .hero .field.has-addons .control .select select{border-radius:6px}
+  .hero .field.has-addons .control .input{border-radius:6px 0 0 6px;font-size:16px;height:48px}
+  .hero .field.has-addons .control .button{border-radius:0 6px 6px 0;height:48px}
+  .hero-body p.is-size-7{margin-top:6px}
+  main.section{padding:12px 12px 8px}
+  main .columns{display:flex;flex-direction:column;margin:0}
+  main .column{display:contents}
+  .b-alert{order:1}.b-my{order:2}.b-admin{order:3}.b-new>*{order:4}.b-news{order:5}.b-class{order:6}.b-guide{order:7}
+  main .panel,main .message{margin-bottom:16px!important}
+  .b-my{display:grid;grid-template-columns:repeat(3,1fr)}
+  .b-my .panel-heading{grid-column:1/-1;font-size:1rem;padding:10px 14px}
+  .b-my .panel-block{flex-direction:column-reverse;align-items:center;justify-content:center!important;font-size:13px;min-height:68px}
+  .b-my .panel-block .tag{background:transparent;color:var(--m-accent);font-size:20px;font-weight:700;height:auto;padding:0}
+  .panel-heading{font-size:1rem;padding:12px 14px}
+  .panel-tabs a{min-height:44px;display:inline-flex;align-items:center;padding:0 18px}
+  .b-new .panel-block{min-height:60px;gap:8px}
+  .b-new .panel-block>.is-flex-grow-1{display:flex;flex-direction:column;min-width:0}
+  .b-new a.panel-block:nth-of-type(n+6){display:none}
+  .b-new .panel-block:last-child{min-height:48px}
+  .panel-icon{width:32px;height:44px;margin:0}.panel-icon img{width:32px;height:44px}
+  .b-news a{display:inline-block;padding:4px 0}
+  .cls-list{display:grid;grid-template-columns:1fr 1fr}
+  .cls-list .panel-block{min-height:48px}
+  .cls-list .panel-block:nth-child(odd){border-right:1px solid var(--bulma-border-weak,#eee)}
+  .footer{margin-top:0}
+}
+/* 青緑地の文字は白(コントラスト確保) */
+.hero.is-primary,.hero.is-primary .title,.hero.is-primary p,.panel.is-primary .panel-heading,.message.is-primary .message-header{color:#fff}
+@media(max-width:767px){.navbar-end span.navbar-item{display:none}}

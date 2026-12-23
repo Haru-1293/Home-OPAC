@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """一般的なOPAC風の4案(E〜H)の静的ページを public/design/ に生成する。
-使い方: python3 design-src/build-opac.py <books.json>   (books.json は demo の12冊: cover(data URI)/title/authors/out)"""
+使い方: python3 design-src/build-opac.py <books.json>   (通常は design-src/books.json。demo の12冊: cover(data URI)/title/authors/out)"""
 import json, os, sys, urllib.parse, html
 
 D = 'public/design'
@@ -17,19 +17,39 @@ LOANS = [('B000001', '吾輩は猫である', '返却 2027/01/04', False), ('B00
 ADMIN = [('/admin/circulation', '貸出・返却・延長'), ('/admin/catalog', '書誌・所蔵管理'), ('/admin/bookmarks', '管理しおり'), ('/admin/locate', '資料の所在確認'), ('/admin/shelves', '棚の追加・編集'), ('/admin/invites', '招待'), ('/admin/users', '利用者管理'), ('/admin/mail', 'メール配信'), ('/admin/settings', '設定')]
 TOTAL = sum(n for _, _, n in NDC) + 0
 WHO = [('index', '未ログイン'), ('member', '利用者'), ('admin', '管理者')]
-LUCIDE = '/tmp/claude-0/-home-claude/b2fba10f-56e4-5921-b96c-6f1f3b1cecec/scratchpad/libs/x/lucide-static-1.95.0/package/icons'
+LUCIDE = 'design-src/icons'
 
 def icon(name, size=18, cls='ic'):
     s = open(f'{LUCIDE}/{name}.svg', encoding='utf-8').read()
     s = s[s.index('<svg'):]
     return s.replace('<svg', f'<svg class="{cls}" aria-hidden="true"', 1).replace('width="24"', f'width="{size}"').replace('height="24"', f'height="{size}"')
 
+ADMIN_ICONS = ['scan-barcode', 'library', 'bookmark', 'map-pin', 'library', 'user-plus', 'users', 'mail', 'settings']
+
+def tiles():
+    """スマホ用の管理メニュー(3列のアイコンタイル)"""
+    return '<nav class="m-admin b-admin" id="admin-menu" aria-label="管理メニュー"><h2>管理メニュー</h2><div>' + ''.join(f'<a href="{u}">{icon(ic, 24)}<span>{t}</span></a>' for (u, t), ic in zip(ADMIN, ADMIN_ICONS)) + '</div></nav>'
+
+def tabbar(mode):
+    """スマホ用の下タブ。未ログイン/利用者/管理者で中身を変える"""
+    tab = lambda href, ic, t, cur='': f'<a href="{href}"{cur}>{icon(ic, 22)}<span>{t}</span></a>'
+    items = [tab('#', 'house', 'ホーム', ' aria-current="page"'), tab('#q', 'search', 'さがす', ' data-focus="q"')]
+    if mode == 'index': items += [tab('/catalog?sort=new', 'book-open', '新着'), tab('#guide', 'info', '利用案内'), tab('/login', 'log-in', 'ログイン')]
+    else:
+        items += [tab('/my-library', 'book-marked', 'マイ本棚'), tab('/my-library#card', 'id-card', '貸出カード')]
+        if mode == 'admin': items.append(tab('#admin-menu', 'shield-check', '管理'))
+    return '<nav class="m-tabs" aria-label="主な操作">' + ''.join(items) + '</nav>'
+
 def bar(label, page):
     links = ''.join(f'<a href="{p}.html"{" aria-current=\"page\"" if p == page else ""}>{w}</a>' for p, w in WHO)
     return f'<nav class="dz-bar" aria-label="デザイン案の切り替え"><a class="dz-back" href="/">案一覧</a><span class="dz-name">{label}</span>{links}</nav>'
 
 def page(folder, label, page_name, head, body, scripts=''):
-    h = f'<!doctype html><html lang="ja"{head.get("html","")}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>私の図書室 | {label}</title>{head["css"]}<link rel="stylesheet" href="../bar.css"></head><body{head.get("body","")}>{body}{bar(label, page_name)}{scripts}</body></html>'
+    mobile = folder[0] in 'efg'
+    mobile_css = '<link rel="stylesheet" href="../mobile.css">' if mobile else ''
+    tabs = tabbar(page_name) if mobile else ''
+    if mobile: scripts += '<script src="../mobile.js"></script>'
+    h = f'<!doctype html><html lang="ja"{head.get("html","")}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>私の図書室 | {label}</title>{head["css"]}<link rel="stylesheet" href="../bar.css">{mobile_css}</head><body{head.get("body","")}>{bar(label, page_name)}{body}{tabs}{scripts}</body></html>'
     os.makedirs(f'{D}/{folder}', exist_ok=True)
     open(f'{D}/{folder}/{page_name}.html', 'w', encoding='utf-8').write(h)
 
@@ -53,17 +73,17 @@ def build_e(mode):
     cls = ''.join(f'<a class="list-group-item list-group-item-action d-flex justify-content-between" href="/catalog?ndc={n}"><span>{n} {l}</span><span class="text-body-secondary">{c}</span></a>' for n, l, c in NDC)
     my = ''
     if user:
-        my = f'''<div class="card mb-3"><div class="card-header fw-semibold">マイライブラリ</div><div class="list-group list-group-flush"><a class="list-group-item list-group-item-action d-flex justify-content-between" href="/my-library#loans">貸出中<span class="badge text-bg-primary">2</span></a><a class="list-group-item list-group-item-action d-flex justify-content-between" href="/my-library#reservations">予約<span class="badge text-bg-primary">1</span></a><a class="list-group-item list-group-item-action d-flex justify-content-between" href="/my-library#reservations">受取可能<span class="badge text-bg-success">1</span></a></div></div>
-<div class="alert alert-danger py-2 small mb-3" role="alert">「こころ」の返却期限(12月18日)を過ぎています。</div>'''
+        my = f'''<div class="card mb-3 b-my"><div class="card-header fw-semibold">マイライブラリ</div><div class="list-group list-group-flush my-list"><a class="list-group-item list-group-item-action d-flex justify-content-between" href="/my-library#loans">貸出中<span class="badge text-bg-primary">2</span></a><a class="list-group-item list-group-item-action d-flex justify-content-between" href="/my-library#reservations">予約<span class="badge text-bg-primary">1</span></a><a class="list-group-item list-group-item-action d-flex justify-content-between" href="/my-library#reservations">受取可能<span class="badge text-bg-success">1</span></a></div></div>
+<div class="alert alert-danger py-2 small mb-3 b-alert" role="alert">「こころ」の返却期限(12月18日)を過ぎています。</div>'''
     adm = ''
     if mode == 'admin':
-        adm = '<div class="card mb-3"><div class="card-header fw-semibold">管理メニュー</div><div class="list-group list-group-flush">' + ''.join(f'<a class="list-group-item list-group-item-action" href="{u}">{t}</a>' for u, t in ADMIN) + '</div></div>'
+        adm = '<div class="card mb-3 b-admin-list"><div class="card-header fw-semibold">管理メニュー</div><div class="list-group list-group-flush">' + ''.join(f'<a class="list-group-item list-group-item-action" href="{u}">{t}</a>' for u, t in ADMIN) + '</div></div>'
     body = f'''{navbar}<main class="container py-4">
-<form class="card card-body mb-4" method="get" action="/catalog" role="search"><ul class="nav nav-underline mb-3"><li class="nav-item"><a class="nav-link active" href="#">すべて</a></li><li class="nav-item"><a class="nav-link" href="#">書名</a></li><li class="nav-item"><a class="nav-link" href="#">著者</a></li><li class="nav-item"><a class="nav-link" href="#">ISBN</a></li><li class="nav-item"><a class="nav-link" href="#">分類</a></li></ul>
-<div class="input-group input-group-lg"><input class="form-control" name="q" aria-label="検索語" placeholder="書名、著者、ISBNなど"><button class="btn btn-primary px-4" type="submit">検索</button></div><div class="mt-2 small"><a href="/catalog">詳細検索</a><span class="text-body-secondary ms-3">蔵書 {TOTAL}冊</span></div></form>
-<div class="row g-4"><div class="col-lg-8"><h2 class="h5">新着図書</h2><div class="list-group">{rows}</div><p class="mt-2 small"><a href="/catalog?sort=new">新着をすべて見る</a></p></div>
-<div class="col-lg-4">{my}{adm}<div class="card mb-3"><div class="card-header fw-semibold">お知らせ</div><ul class="list-group list-group-flush">{news}</ul></div><div class="card mb-3"><div class="card-header fw-semibold">分類から探す</div><div class="list-group list-group-flush">{cls}</div></div>
-<div class="card" id="guide"><div class="card-header fw-semibold">利用案内</div><div class="card-body small">貸出期間は14日間、貸出は5冊まで、予約は3件までです。</div></div></div></div></main>
+<form class="card card-body mb-4 b-search" method="get" action="/catalog" role="search"><ul class="nav nav-underline mb-3"><li class="nav-item"><a class="nav-link active" href="#">すべて</a></li><li class="nav-item"><a class="nav-link" href="#">書名</a></li><li class="nav-item"><a class="nav-link" href="#">著者</a></li><li class="nav-item"><a class="nav-link" href="#">ISBN</a></li><li class="nav-item"><a class="nav-link" href="#">分類</a></li></ul>
+<div class="input-group input-group-lg"><input class="form-control" id="q" name="q" type="search" enterkeyhint="search" aria-label="検索語" placeholder="書名、著者、ISBNなど"><button class="btn btn-primary px-4" type="submit">検索</button></div><div class="mt-2 small"><a href="/catalog">詳細検索</a><span class="text-body-secondary ms-3">蔵書 {TOTAL}冊</span></div></form>
+<div class="row g-4"><div class="col-lg-8 b-new"><h2 class="h5">新着図書</h2><div class="list-group">{rows}</div><p class="mt-2 small"><a href="/catalog?sort=new">新着をすべて見る</a></p></div>
+<div class="col-lg-4">{my}{adm}{tiles() if mode=="admin" else ""}<div class="card mb-3 b-news"><div class="card-header fw-semibold">お知らせ</div><ul class="list-group list-group-flush">{news}</ul></div><div class="card mb-3 b-class"><div class="card-header fw-semibold">分類から探す</div><div class="list-group list-group-flush cls-list">{cls}</div></div>
+<div class="card b-guide" id="guide"><div class="card-header fw-semibold">利用案内</div><div class="card-body small">貸出期間は14日間、貸出は5冊まで、予約は3件までです。</div></div></div></div></main>
 <footer class="border-top py-3 small text-body-secondary"><div class="container">私の図書室 蔵書検索・貸出管理システム</div></footer>'''
     page('e-university', 'E 大学図書館風', mode, {'css': '<link rel="stylesheet" href="../vendor/bootstrap.min.css"><link rel="stylesheet" href="e.css">'}, body, '<script src="../vendor/bootstrap.bundle.min.js"></script>')
 
@@ -81,11 +101,11 @@ def build_f(mode):
 <dl class="sum"><div><dt>貸出中</dt><dd>2冊</dd></div><div><dt>予約</dt><dd>1件</dd></div><div><dt>受取可能</dt><dd>1件</dd></div></dl><p><a href="/my-library">マイライブラリを開く</a></p></section>'''
     adm = ''
     if mode == 'admin':
-        adm = '<section class="blk"><h2>管理メニュー</h2><ul class="adm">' + ''.join(f'<li><a href="{u}">{t}</a></li>' for u, t in ADMIN) + '</ul></section>'
+        adm = tiles() + '<section class="blk b-admin-list"><h2>管理メニュー</h2><ul class="adm">' + ''.join(f'<li><a href="{u}">{t}</a></li>' for u, t in ADMIN) + '</ul></section>'
     body = f'''<a class="skip" href="#main">本文へ移動</a><header class="hd"><div class="in"><a class="site" href="/">私の図書室</a><div class="util">{util}</div></div><nav class="gn" aria-label="メインメニュー"><div class="in">{nav}</div></nav></header>
 <main id="main" class="in"><h1>蔵書検索</h1>
 <form class="sp" method="get" action="/catalog" role="search"><fieldset><legend>検索する項目</legend><label><input type="radio" name="f" checked> すべて</label><label><input type="radio" name="f"> 書名</label><label><input type="radio" name="f"> 著者</label><label><input type="radio" name="f"> ISBN</label></fieldset>
-<label class="lb" for="q">キーワード</label><div class="row"><input id="q" name="q" type="search" autocomplete="off"><button type="submit">検索</button></div><p class="hint">例: 夏目漱石、吾輩は猫である、9784003101018。蔵書は{TOTAL}冊です。</p></form>
+<label class="lb" for="q">キーワード</label><div class="row"><input id="q" name="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="書名、著者、ISBN"><button type="submit">検索</button></div><p class="hint">例: 夏目漱石、吾輩は猫である、9784003101018。蔵書は{TOTAL}冊です。</p></form>
 {my}{adm}
 <div class="cols"><section class="blk"><h2>新着資料</h2><ul class="bl">{new}</ul><p><a href="/catalog?sort=new">新着資料の一覧</a></p></section><section class="blk"><h2>お知らせ</h2><ul class="nw">{news}</ul></section></div>
 <section class="blk"><h2>分類から探す</h2><ul class="cl">{cls}</ul></section>
@@ -103,18 +123,18 @@ def build_g(mode):
     cls = ''.join(f'<a class="panel-block is-justify-content-space-between" href="/catalog?ndc={n}"><span>{n} {l}</span><span class="tag is-rounded">{c}</span></a>' for n, l, c in NDC)
     my = ''
     if user:
-        my = '''<nav class="panel mb-5"><p class="panel-heading">マイライブラリ</p><a class="panel-block is-justify-content-space-between" href="/my-library#loans">貸出中<span class="tag is-primary is-rounded">2</span></a><a class="panel-block is-justify-content-space-between" href="/my-library#reservations">予約<span class="tag is-primary is-rounded">1</span></a><a class="panel-block is-justify-content-space-between" href="/my-library#reservations">受取可能<span class="tag is-success is-rounded">1</span></a></nav>
-<article class="message is-danger is-small"><div class="message-body">「こころ」の返却期限(12月18日)を過ぎています。</div></article>'''
+        my = '''<nav class="panel mb-5 b-my"><p class="panel-heading">マイライブラリ</p><a class="panel-block is-justify-content-space-between" href="/my-library#loans">貸出中<span class="tag is-primary is-rounded">2</span></a><a class="panel-block is-justify-content-space-between" href="/my-library#reservations">予約<span class="tag is-primary is-rounded">1</span></a><a class="panel-block is-justify-content-space-between" href="/my-library#reservations">受取可能<span class="tag is-success is-rounded">1</span></a></nav>
+<article class="message is-danger is-small b-alert"><div class="message-body">「こころ」の返却期限(12月18日)を過ぎています。</div></article>'''
     adm = ''
     if mode == 'admin':
-        adm = '<aside class="menu mb-5"><p class="menu-label">管理</p><ul class="menu-list">' + ''.join(f'<li><a href="{u}">{t}</a></li>' for u, t in ADMIN) + '</ul></aside>'
+        adm = '<aside class="menu mb-5 b-admin-list"><p class="menu-label">管理</p><ul class="menu-list">' + ''.join(f'<li><a href="{u}">{t}</a></li>' for u, t in ADMIN) + '</ul></aside>'
     body = f'''<nav class="navbar is-white has-shadow" aria-label="メイン"><div class="container"><div class="navbar-brand"><a class="navbar-item has-text-weight-bold" href="/">私の図書室</a></div><div class="navbar-menu is-active"><div class="navbar-start">{items}</div><div class="navbar-end"><div class="navbar-item">{end}</div></div></div></div></nav>
 <section class="hero is-primary is-small"><div class="hero-body"><div class="container"><h1 class="title is-4">蔵書を検索する</h1>
-<form method="get" action="/catalog" role="search"><div class="field has-addons"><div class="control"><div class="select is-medium"><select aria-label="検索項目"><option>すべて</option><option>書名</option><option>著者</option><option>ISBN</option></select></div></div><div class="control is-expanded"><input class="input is-medium" name="q" type="search" placeholder="キーワードを入力"></div><div class="control"><button class="button is-medium is-dark" type="submit">検索</button></div></div></form>
+<form method="get" action="/catalog" role="search"><div class="field has-addons"><div class="control sel"><div class="select is-medium"><select aria-label="検索項目"><option>すべて</option><option>書名</option><option>著者</option><option>ISBN</option></select></div></div><div class="control is-expanded"><input class="input is-medium" id="q" name="q" enterkeyhint="search" type="search" placeholder="キーワードを入力"></div><div class="control"><button class="button is-medium is-dark" type="submit">検索</button></div></div></form>
 <p class="is-size-7">蔵書 {TOTAL}冊。<a class="has-text-white" href="/catalog" style="text-decoration:underline">詳細検索</a></p></div></div></section>
-<main class="container section"><div class="columns"><div class="column is-8"><nav class="panel is-primary"><p class="panel-heading">新着図書</p><p class="panel-tabs"><a class="is-active" href="#">すべて</a><a href="#">貸出可</a><a href="#">貸出中</a></p>{new}<div class="panel-block"><a href="/catalog?sort=new">新着をすべて見る</a></div></nav></div>
-<div class="column is-4">{my}{adm}<article class="message is-primary mb-5"><div class="message-header"><p>お知らせ</p></div><div class="message-body"><ul class="newslist">{news}</ul></div></article><nav class="panel is-primary mb-5"><p class="panel-heading">分類から探す</p>{cls}</nav>
-<div class="box" id="guide"><p class="has-text-weight-bold mb-2">利用案内</p><p class="is-size-7">貸出期間は14日間、貸出は5冊まで、予約は3件までです。</p></div></div></div></main>
+<main class="container section"><div class="columns"><div class="column is-8 b-new"><nav class="panel is-primary"><p class="panel-heading">新着図書</p><p class="panel-tabs"><a class="is-active" href="#">すべて</a><a href="#">貸出可</a><a href="#">貸出中</a></p>{new}<div class="panel-block"><a href="/catalog?sort=new">新着をすべて見る</a></div></nav></div>
+<div class="column is-4">{my}{adm}{tiles() if mode=="admin" else ""}<article class="message is-primary mb-5 b-news"><div class="message-header"><p>お知らせ</p></div><div class="message-body"><ul class="newslist">{news}</ul></div></article><nav class="panel is-primary mb-5 b-class"><p class="panel-heading">分類から探す</p><div class="cls-list">{cls}</div></nav>
+<div class="box b-guide" id="guide"><p class="has-text-weight-bold mb-2">利用案内</p><p class="is-size-7">貸出期間は14日間、貸出は5冊まで、予約は3件までです。</p></div></div></div></main>
 <footer class="footer py-4"><div class="content has-text-centered is-size-7">私の図書室 蔵書検索・貸出管理システム</div></footer>'''
     page('g-citylib', 'G 市立図書館風', mode, {'css': '<link rel="stylesheet" href="../vendor/bulma.min.css"><link rel="stylesheet" href="g.css">'}, body)
 
