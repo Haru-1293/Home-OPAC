@@ -26,7 +26,7 @@ def icon(name, size=18, cls='ic'):
 
 def bar(label, page):
     links = ''.join(f'<a href="{p}.html"{" aria-current=\"page\"" if p == page else ""}>{w}</a>' for p, w in WHO)
-    return f'<nav class="dz-bar" aria-label="デザイン案の切り替え"><a class="dz-back" href="../">案一覧</a><span class="dz-name">{label}</span>{links}</nav>'
+    return f'<nav class="dz-bar" aria-label="デザイン案の切り替え"><a class="dz-back" href="/">案一覧</a><span class="dz-name">{label}</span>{links}</nav>'
 
 def page(folder, label, page_name, head, body, scripts=''):
     h = f'<!doctype html><html lang="ja"{head.get("html","")}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>私の図書室 | {label}</title>{head["css"]}<link rel="stylesheet" href="../bar.css"></head><body{head.get("body","")}>{body}{bar(label, page_name)}{scripts}</body></html>'

@@ -112,7 +112,7 @@ test/                 単体・統合テスト(+ e2e/ パスキーE2E)(node:sqli
 
 ## デザイン案(designブランチ)
 
-トップページのデザイン案4案(書架/目録/アプリ風/夜の閲覧室)を `design` ブランチの `public/design/` に静的ページとして置いています。プレビューURLの `/design/` が案一覧(index.html)で、各案の未ログイン・利用者・管理者の見た目に飛べます。
+トップページのデザイン案4案(書架/目録/アプリ風/夜の閲覧室)を `design` ブランチの `public/design/` に静的ページとして置いています。プレビューURLのトップ(`/`、`public/index.html`)が案一覧で、各案の未ログイン・利用者・管理者の見た目に飛べます。
 
 Cloudflare で見るには、Workers Builds の **非本番ブランチのデプロイコマンド** を `npm run preview` にし、Branch builds と Preview URLs を有効にしてください。ブランチをpushするとプレビューURLが出ます。
 案のソース(patch)は `design-src/` にあります。気に入った案は「これを反映して」と伝えてください。
