@@ -104,8 +104,9 @@ async function addWish(db: D1Database, userId: string, raw: string, memo: string
   let m = mag ? await upsertMagazineIssue(db, mag, '') : await db.prepare('SELECT id,title FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string; title: string }>();
   if (mag && !m) return { ok: false, error: 'この雑誌はまだ登録されていません。管理者が一度登録すると読み取れるようになります' };
   if (!m && isbn) {
-    const b = await lookupIsbn(isbn);
-    if (!b) return { ok: false, error: '書誌情報を取得できませんでした(ISBNをご確認ください)' };
+    const report: string[] = [];
+    const b = await lookupIsbn(isbn, report);
+    if (!b) return { ok: false, error: `書誌情報を取得できませんでした(${report.join(' / ')})` };
     m = { id: await upsertManifestation(db, b), title: b.title };
   }
   if (!m) return { ok: false, error: '追加できませんでした' };

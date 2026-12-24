@@ -3,7 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const list = $('isbnList'); if (!list) return;
   const KEY = 'opac.isbnQueue', csrf = (document.querySelector('meta[name=csrf]') || {}).content || '';
-  let rows = []; // {isbn, st:'wait'|'busy'|'ok'|'ng'|'need'(雑誌名の入力待ち), msg, title, draft}
+  let rows = []; // {isbn, st:'wait'|'busy'|'ok'|'ng'|'need'(書名・雑誌名の入力待ち), msg, title, draft}
   try { rows = JSON.parse(sessionStorage.getItem(KEY) || '[]').filter((r) => r.st !== 'busy').map((r) => ({ isbn: r.isbn, st: r.st, msg: r.msg || '', title: r.title || '' })); } catch (e) { rows = []; }
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(rows)); } catch (e) { /* 保存できなくても動作する */ } };
   const hint = (t) => { $('isbnHint').textContent = t; };
@@ -33,7 +33,8 @@
       const a = document.createElement('td'); a.textContent = fmt(r.isbn);
       const b = document.createElement('td'); b.textContent = r.st === 'wait' ? '待機' : r.st === 'busy' ? '登録中…' : r.msg;
       if (r.st === 'need') {
-        const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 150; inp.placeholder = '雑誌名'; inp.value = r.draft || ''; inp.setAttribute('aria-label', '雑誌名');
+        const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 150; const what = r.isbn.startsWith('491') ? '雑誌名' : '書名';
+        inp.placeholder = what; inp.value = r.draft || ''; inp.setAttribute('aria-label', what);
         const go1 = document.createElement('button'); go1.type = 'button'; go1.className = 'primary small'; go1.textContent = 'この名前で登録'; go1.disabled = running;
         const submit = () => { if (inp.value.trim()) { r.title = inp.value.trim(); focused = null; go(r); } };
         inp.addEventListener('input', () => { r.draft = inp.value; });
@@ -49,7 +50,7 @@
     });
     const wait = rows.filter((r) => r.st === 'wait' || r.st === 'ng').length, need = rows.filter((r) => r.st === 'need').length, ok = rows.filter((r) => r.st === 'ok').length, ng = rows.filter((r) => r.st === 'ng').length;
     $('isbnGo').disabled = !wait || running; $('isbnClear').disabled = !rows.length || running;
-    $('isbnSum').textContent = rows.length ? `${rows.length}冊(登録済み ${ok} / 失敗 ${ng}${need ? ` / 雑誌名の入力待ち ${need}` : ''})` : '';
+    $('isbnSum').textContent = rows.length ? `${rows.length}冊(登録済み ${ok} / 失敗 ${ng}${need ? ` / 名前の入力待ち ${need}` : ''})` : '';
     save();
   }
   function add(raw, via) {
@@ -71,12 +72,12 @@
     } catch (e) { r.st = 'ng'; r.msg = '通信に失敗しました(再度「まとめて登録」で再試行できます)'; }
     render();
   }
-  // named: 雑誌名を入力した行。指定時はその行と、入力待ちの行(同じ雑誌なら自動で登録される)を送る
+  // named: 名前を入力した行。指定時はその行と、入力待ちの雑誌の行(同じ雑誌なら自動で登録される)を送る
   async function go(named) {
     if (running) return; running = true; render();
     const shelf = $('bShelf').value, tier = $('bTier').value;
     if (shelf && !tier) { hint('棚を選んだ場合は段も指定してください'); running = false; render(); return; }
-    const queue = named ? [named, ...rows.filter((r) => r !== named && r.st === 'need')] : rows.filter((r) => r.st === 'wait' || r.st === 'ng');
+    const queue = named ? [named, ...rows.filter((r) => r !== named && r.st === 'need' && r.isbn.startsWith('491'))] : rows.filter((r) => r.st === 'wait' || r.st === 'ng');
     for (const r of queue) await send(r, shelf, tier);
     running = false; render(); hint('登録処理が終わりました。失敗した行は「まとめて登録」で再試行できます。');
   }

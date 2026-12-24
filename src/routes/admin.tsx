@@ -243,10 +243,11 @@ async function registerByIsbn(db: D1Database, f: { isbn: string; control?: strin
     mid = issue.id;
   } else if (isbn) mid = (await db.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string }>())?.id ?? null;
   if (!mid && isbn) {
-    const b = await lookupIsbn(isbn);
+    const report: string[] = [];
+    const b = await lookupIsbn(isbn, report);
     if (b) mid = await upsertManifestation(db, b);
     else if (String(f.manual_title ?? '').trim()) mid = await upsertManifestation(db, { isbn13: isbn, title: String(f.manual_title).trim().slice(0, 200), authors: '', publisher: '', source: '手入力' });
-    else return { ok: false, error: '書誌を取得できませんでした。書名を手入力して登録してください' };
+    else return { ok: false, need_title: true, error: `書誌を取得できませんでした(${report.join(' / ')})。書名を手入力して登録できます` };
   }
   if (!mid) return { ok: false, error: '登録できませんでした' };
   const tier = f.tier ? parseInt(String(f.tier), 10) : null;

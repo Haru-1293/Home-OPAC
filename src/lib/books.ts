@@ -5,11 +5,16 @@ export interface BiblioData {
   pubDate?: string; series?: string; ndc?: string; subjects?: string; description?: string; coverUrl?: string; source: string;
 }
 const UA = 'MyLibraryOPAC/1.0 (personal library; contact: owner)';
-async function fetchText(url: string, ms = 8000): Promise<string | null> {
+/** 取得元ごとの失敗理由を report に残す(画面のエラー表示とWorkersのログで原因を追えるように) */
+async function fetchText(url: string, name: string, report: string[], ms = 8000): Promise<string | null> {
   try {
-    const r = await fetch(url, { headers: { 'user-agent': UA, accept: '*/*' }, signal: AbortSignal.timeout(ms), cf: { cacheTtl: 3600 } } as RequestInit);
-    return r.ok ? await r.text() : null;
-  } catch { return null; }
+    const r = await fetch(url, { headers: { 'user-agent': UA, accept: '*/*' }, signal: AbortSignal.timeout(ms), cf: { cacheTtlByStatus: { '200-299': 3600, '400-599': 0 } } } as RequestInit);
+    if (r.ok) return await r.text();
+    report.push(`${name}: HTTP ${r.status}`);
+  } catch (e) {
+    report.push(`${name}: ${(e as Error).name === 'TimeoutError' ? '時間切れ' : '接続失敗'}`);
+  }
+  return null;
 }
 const decodeXml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 const tagAll = (xml: string, tag: string): string[] => {
@@ -19,8 +24,8 @@ const tagAll = (xml: string, tag: string): string[] => {
 };
 
 /** openBD (https://openbd.jp/) */
-export async function fromOpenBD(isbn: string): Promise<Partial<BiblioData> | null> {
-  const t = await fetchText(`https://api.openbd.jp/v1/get?isbn=${isbn}`);
+export async function fromOpenBD(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
+  const t = await fetchText(`https://api.openbd.jp/v1/get?isbn=${isbn}`, 'openBD', report);
   if (!t) return null;
   try {
     const j = JSON.parse(t) as ({ summary?: Record<string, string>; onix?: any } | null)[];
@@ -34,19 +39,19 @@ export async function fromOpenBD(isbn: string): Promise<Partial<BiblioData> | nu
   } catch { return null; }
 }
 /** 国立国会図書館サーチ OpenSearch。出典: 国立国会図書館サーチ */
-export async function fromNdl(isbn: string): Promise<Partial<BiblioData> | null> {
-  const t = await fetchText(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}&cnt=1`);
+export async function fromNdl(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
+  const t = await fetchText(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}&cnt=1`, '国立国会図書館', report);
   if (!t) return null;
   const item = /<item>([\s\S]*?)<\/item>/.exec(t)?.[1]; if (!item) return null;
   const title = tagAll(item, 'dc:title')[0]; if (!title) return null;
   const issued = tagAll(item, 'dcterms:issued')[0];
   return { title, titleKana: tagAll(item, 'dcndl:titleTranscription')[0], authors: tagAll(item, 'dc:creator').join('; '), publisher: tagAll(item, 'dc:publisher')[0] || '',
     pubDate: issued, series: tagAll(item, 'dcndl:seriesTitle')[0], subjects: tagAll(item, 'dc:subject').filter((x) => !/^NDC|^[0-9.]+$/.test(x)).slice(0, 10).join('; ') || undefined,
-    ndc: tagAll(item, 'dc:subject').find((x) => /^[0-9.]+$/.test(x)), coverUrl: `https://ndlsearch.ndl.go.jp/thumbnail/${isbn}.jpg`, source: '国立国会図書館サーチ' };
+    ndc: tagAll(item, 'dc:subject').find((x) => /^[0-9.]+$/.test(x)), source: '国立国会図書館サーチ' };
 }
 /** Google Books */
-export async function fromGoogle(isbn: string): Promise<Partial<BiblioData> | null> {
-  const t = await fetchText(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&maxResults=1`);
+export async function fromGoogle(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
+  const t = await fetchText(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&maxResults=1`, 'Google Books', report);
   if (!t) return null;
   try {
     const v = (JSON.parse(t).items?.[0]?.volumeInfo); if (!v?.title) return null;
@@ -56,11 +61,17 @@ export async function fromGoogle(isbn: string): Promise<Partial<BiblioData> | nu
 }
 
 /** 複数取得元を優先順位(openBD > NDL > Google Books)でマージ */
-export async function lookupIsbn(raw: string): Promise<BiblioData | null> {
+export async function lookupIsbn(raw: string, report: string[] = []): Promise<BiblioData | null> {
   const isbn = normalizeIsbn(raw); if (!isbn) return null;
-  const rs = await Promise.all([fromOpenBD(isbn), fromNdl(isbn), fromGoogle(isbn)]);
+  const sources = [['openBD', fromOpenBD], ['国立国会図書館', fromNdl], ['Google Books', fromGoogle]] as const;
+  const rs = await Promise.all(sources.map(async ([name, from]) => {
+    const own: string[] = [];
+    const d = await from(isbn, own);
+    if (!d?.title) report.push(own[0] ?? `${name}: 該当なし`);
+    return d;
+  }));
   const found = rs.filter((x): x is Partial<BiblioData> => !!x && !!x.title);
-  if (!found.length) return null;
+  if (!found.length) { console.warn('書誌を取得できません', isbn, report.join(' / ')); return null; }
   const pick = <K extends keyof BiblioData>(k: K) => found.map((f) => f[k]).find((v) => v !== undefined && v !== '') as BiblioData[K] | undefined;
   return { isbn13: isbn, title: pick('title')!, titleKana: pick('titleKana'), subtitle: pick('subtitle'), authors: pick('authors') || '', publisher: pick('publisher') || '', pubDate: pick('pubDate'),
     series: pick('series'), ndc: pick('ndc'), subjects: pick('subjects'), description: pick('description'), coverUrl: pick('coverUrl'), source: [...new Set(found.map((f) => f.source))].join(' + ') };
@@ -73,7 +84,7 @@ export function isAllowedCoverUrl(u: string): boolean {
   try { const x = new URL(u); return x.protocol === 'https:' && !x.username && !x.password && (x.port === '' || x.port === '443') && COVER_HOSTS.some((r) => r.test(x.hostname)); } catch { return false; }
 }
 export function coverCandidates(isbn: string | null, stored: string | null): string[] {
-  const c = [stored, isbn ? `https://cover.openbd.jp/${isbn}.jpg` : null, isbn ? `https://ndlsearch.ndl.go.jp/thumbnail/${isbn}.jpg` : null];
+  const c = [stored, isbn ? `https://cover.openbd.jp/${isbn}.jpg` : null];
   return [...new Set(c.filter((x): x is string => !!x && isAllowedCoverUrl(x)))];
 }
 export type CoverResult = { ok: true; body: ArrayBuffer; type: string } | { ok: false; permanent: boolean };

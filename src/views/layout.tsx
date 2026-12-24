@@ -55,7 +55,7 @@ export function Layout(p: LayoutProps) {
           {p.err && <div class="flash err" role="alert">{p.err}</div>}
           {p.children}
         </main>
-        <footer class="site noprint">{name} 蔵書検索・貸出管理システム</footer>
+        <footer class="site noprint">{name} 蔵書検索・貸出管理システム<br />書誌情報: openBD、国立国会図書館サーチ、Google Books</footer>
         <nav class="tabbar noprint" aria-label="主な操作">
           <Tab href="/" icon="house" label="ホーム" on={p.active === 'home'} />
           <Tab href={p.active === 'home' ? '#q' : '/catalog'} icon="search" label="さがす" on={p.active === 'catalog'} focus={p.active === 'home' ? 'q' : undefined} />
