@@ -8,7 +8,8 @@ const UA = 'MyLibraryOPAC/1.0 (personal library; contact: owner)';
 /** 取得元ごとの失敗理由を report に残す(画面のエラー表示とWorkersのログで原因を追えるように) */
 async function fetchText(url: string, name: string, report: string[], ms = 8000): Promise<string | null> {
   try {
-    const r = await fetch(url, { headers: { 'user-agent': UA, accept: '*/*' }, signal: AbortSignal.timeout(ms), cf: { cacheTtlByStatus: { '200-299': 3600, '400-599': 0 } } } as RequestInit);
+    // HTTPキャッシュは使わない(「該当なし」もHTTP 200で返るため)。取得できた書誌はD1に保存され、次回はそれを使う
+    const r = await fetch(url, { headers: { 'user-agent': UA, accept: '*/*' }, signal: AbortSignal.timeout(ms), cache: 'no-store' });
     if (r.ok) return await r.text();
     report.push(`${name}: HTTP ${r.status}`);
   } catch (e) {
@@ -96,7 +97,7 @@ export async function fetchCover(url: string): Promise<CoverResult> {
       if (!isAllowedCoverUrl(cur)) return { ok: false, permanent: true };
       const r = await fetch(cur, { redirect: 'manual', headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8000) });
       if (r.status >= 300 && r.status < 400) { const loc = r.headers.get('location'); if (!loc) return { ok: false, permanent: true }; cur = new URL(loc, cur).toString(); continue; }
-      if (r.status === 404 || r.status === 403 || r.status === 410) return { ok: false, permanent: true };
+      if (r.status === 404 || r.status === 410) // 403は一時的な遮断の場合があるので恒久扱いにしない return { ok: false, permanent: true };
       if (!r.ok) return { ok: false, permanent: false };
       const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
       if (!/^image\/(jpeg|png|gif|webp)$/.test(type)) return { ok: false, permanent: true };

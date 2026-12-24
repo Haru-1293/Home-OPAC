@@ -180,10 +180,11 @@ pub.get('/cover/:id', async (c) => {
       c.executionCtx.waitUntil(cache.put(key, res.clone())); return res;
     }
     if (r.permanent) { failed.push(u); await c.env.DB.prepare("UPDATE manifestations SET cover_failed_urls=?, cover_url=CASE WHEN cover_url=? THEN NULL ELSE cover_url END WHERE id=?").bind(JSON.stringify(failed), u, id).run(); }
-    else transient = true; // 一時障害では失敗記録せず、短時間キャッシュで再試行ループを防ぐ
+    else transient = true; // 一時障害は失敗として記録せず、キャッシュもしない
   }
-  void transient;
-  return placeholder();
+  const res = await placeholder();
+  if (transient) res.headers.set('cache-control', 'no-store');
+  return res;
 });
 
 // ---------- QR遷移 ----------
