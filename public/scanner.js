@@ -74,6 +74,13 @@
   }
 
   /* ---- ISBN(EAN-13)バーコード: 横長の枠内のみ・複数の別ISBNが見えたら確定しない ---- */
+  // 雑誌の定期刊行物コード(491で始まる13桁)
+  function magazineOk(s) {
+    if (!/^491\d{10}$/.test(s)) return false;
+    let t = 0; for (let i = 0; i < 12; i++) t += Number(s[i]) * (i % 2 ? 3 : 1);
+    return (10 - (t % 10)) % 10 === Number(s[12]);
+  }
+  const bookOrMagazine = (s) => isbnOk(s) || magazineOk(s);
   function isbnOk(v) {
     if (!/^97[89]\d{10}$/.test(v)) return false;
     let sum = 0; for (let i = 0; i < 12; i++) sum += Number(v[i]) * (i % 2 ? 3 : 1);
@@ -120,11 +127,11 @@
           if (detector) {
             const found = await detector.detect(video);
             const inFrame = found.filter((f) => f.cornerPoints && f.cornerPoints.every((p) => p.x >= fr.x && p.x <= fr.x + fr.w && p.y >= fr.y && p.y <= fr.y + fr.h));
-            isbns = inFrame.map((f) => f.rawValue).filter(isbnOk);
+            isbns = inFrame.map((f) => f.rawValue).filter(bookOrMagazine);
             if (!isbns.length && found.length && hooks.onOutside && !inFrame.length) hooks.onOutside();
           } else {
             // 全体 → 上半分 → 下半分の順(2段バーコードのISBN側を拾うため)
-            for (const [dy, hh] of [[0, 1], [0, 0.55], [0.45, 0.55]]) { const t = zxDecode(fr.x, fr.y + fr.h * dy, fr.w, fr.h * hh); if (t && isbnOk(t)) { isbns = [t]; break; } }
+            for (const [dy, hh] of [[0, 1], [0, 0.55], [0.45, 0.55]]) { const t = zxDecode(fr.x, fr.y + fr.h * dy, fr.w, fr.h * hh); if (t && bookOrMagazine(t)) { isbns = [t]; break; } }
           }
           const uniq = [...new Set(isbns)];
           if (uniq.length > 1) { if (hooks.onAmbiguous) hooks.onAmbiguous(); }
@@ -146,5 +153,5 @@
       catch (e) { wrap.hidden = true; alert('カメラを起動できませんでした。ブラウザのカメラ許可とHTTPS接続をご確認ください。'); }
     });
   }
-  window.Scanner = { parse, attachHid, startCamera, bindCameraButton, startIsbnCamera, isbnOk };
+  window.Scanner = { parse, attachHid, startCamera, bindCameraButton, startIsbnCamera, isbnOk, magazineOk };
 })();

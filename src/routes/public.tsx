@@ -40,7 +40,7 @@ export function buildSearch(q: Q): { where: string; binds: (string | number)[]; 
   if (terms.length) {
     const per = terms.map((t) => {
       const isbn = looksLikeIsbn(t) ? normalizeIsbn(t) : null;
-      const c = anyOf(['m.title', 'm.title_kana', 'm.authors', 'm.publisher', 'm.series', 'm.subjects', 'm.isbn13'], t);
+      const c = anyOf(['m.title', 'm.title_kana', 'm.authors', 'm.publisher', 'm.series', 'm.subjects', 'm.isbn13', 'm.jan'], t);
       if (isbn) { binds.push(isbn); return `(${c} OR m.isbn13=?)`; }
       return c;
     });
@@ -49,7 +49,7 @@ export function buildSearch(q: Q): { where: string; binds: (string | number)[]; 
   if (q.title) groups.push(anyOf(['m.title', 'm.title_kana', 'm.subtitle'], q.title));
   if (q.author) groups.push(anyOf(['m.authors'], q.author));
   if (q.publisher) groups.push(anyOf(['m.publisher'], q.publisher));
-  if (q.isbn) { const n = normalizeIsbn(q.isbn); if (n) { binds.push(n); groups.push('m.isbn13=?'); } else groups.push(anyOf(['m.isbn13'], q.isbn.replace(/[-\s]/g, ''))); }
+  if (q.isbn) { const n = normalizeIsbn(q.isbn); if (n) { binds.push(n); groups.push('m.isbn13=?'); } else groups.push(anyOf(['m.isbn13', 'm.jan'], q.isbn.replace(/[-\s]/g, ''))); }
   if (q.ndc) { binds.push(likeEscape(q.ndc) + '%'); conds.push("m.ndc LIKE ? ESCAPE '\\'"); }
   if (groups.length) conds.push('(' + groups.join(q.op === 'or' ? ' OR ' : ' AND ') + ')');
   if (q.avail) conds.push("EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status='available')");
@@ -132,7 +132,7 @@ pub.get('/books/:id', async (c) => {
         <div>
           <h1 class="pt" style="margin-top:0">{m.title}{m.subtitle ? <small class="muted"> — {m.subtitle}</small> : null}</h1>
           <table class="t"><tbody>
-            {row('著者', m.authors)}{row('出版社', m.publisher)}{row('出版日', m.pub_date)}{row('ISBN', m.isbn13)}{row('シリーズ', m.series)}{row('分類(NDC)', m.ndc)}{row('件名', m.subjects)}{row('内容', clip(m.description, 400))}
+            {row('著者', m.authors)}{row('出版社', m.publisher)}{row('出版日', m.pub_date)}{row('ISBN', m.isbn13)}{row('雑誌JAN', m.jan)}{row('シリーズ', m.series)}{row('分類(NDC)', m.ndc)}{row('件名', m.subjects)}{row('内容', clip(m.description, 400))}
           </tbody></table>
         </div>
       </div>

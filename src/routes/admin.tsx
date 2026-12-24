@@ -10,6 +10,7 @@ import { code128Svg } from '../lib/code128';
 import { qrSvg } from '../lib/qr';
 import { lookupIsbn } from '../lib/books';
 import { normalizeIsbn } from '../lib/isbn';
+import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
 import { upsertManifestation, allocateControlNumbers } from '../lib/catalog';
 import { findItemByControl, shelfName } from '../lib/circulation';
@@ -172,37 +173,37 @@ admin.get('/admin/relocate', async (c) => {
 admin.get('/admin/catalog', async (c) => {
   const q = (c.req.query('q') || '').trim().slice(0, 100), page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
   const like = '%' + likeEscape(q) + '%';
-  const where = q ? "WHERE (m.title LIKE ? ESCAPE '\\' OR m.authors LIKE ? ESCAPE '\\' OR m.isbn13 LIKE ? ESCAPE '\\')" : '';
-  const binds = q ? [like, like, like] : [];
-  const rows = (await c.env.DB.prepare(`SELECT m.id,m.title,m.authors,m.isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m ${where} ORDER BY m.created_at DESC LIMIT 30 OFFSET ?`).bind(...binds, (page - 1) * 30).all<any>()).results;
+  const where = q ? "WHERE (m.title LIKE ? ESCAPE '\\' OR m.authors LIKE ? ESCAPE '\\' OR m.isbn13 LIKE ? ESCAPE '\\' OR m.jan LIKE ? ESCAPE '\\')" : '';
+  const binds = q ? [like, like, like, like] : [];
+  const rows = (await c.env.DB.prepare(`SELECT m.id,m.title,m.authors,COALESCE(m.isbn13,m.jan) isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m ${where} ORDER BY m.created_at DESC LIMIT 30 OFFSET ?`).bind(...binds, (page - 1) * 30).all<any>()).results;
   const shelves = (await c.env.DB.prepare('SELECT id,kind,number,tiers FROM shelves WHERE active=1 ORDER BY kind,number').all<any>()).results;
   const csrf = c.get('csrf');
   return AL(c, '書誌・所蔵管理', (
     <Page><h1 class="pt">書誌・所蔵管理</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a>　<a href="/admin/import" style="text-decoration:underline">CSV一括登録</a></p>
       <div class="box sans" id="batch"><h2>連続登録(カメラ・バーコードリーダー)</h2>
-        <p class="muted" style="font-size:13px;margin-top:0">本の裏表紙のバーコード(978・979から始まる上段)を次々に読み取って一覧に追加し、確認してからまとめて登録します。USBなどのバーコードリーダーは、下の入力欄にカーソルを置いて読み取ってください(読み取るたびに一覧へ追加されます)。</p>
+        <p class="muted" style="font-size:13px;margin-top:0">本の裏表紙のバーコード(978・979から始まる上段)や雑誌のバーコード(491から始まる)を次々に読み取って一覧に追加し、確認してからまとめて登録します。USBなどのバーコードリーダーは、下の入力欄にカーソルを置いて読み取ってください(読み取るたびに一覧へ追加されます)。初めての雑誌は、登録時に一覧で雑誌名を一度だけ入力します。</p>
         <div class="scan"><div>
           <button class="secondary" type="button" id="isbnCamBtn">カメラで読み取る</button>
           <div id="isbnCamWrap" class="cam wide" hidden><video id="isbnVideo" playsinline muted></video><div class="frame wide"></div></div>
           <p id="isbnHint" class="muted" role="status" style="font-size:12px;min-height:1.6em"></p>
-          <label class="f">手入力・リーダー読み取り<input type="text" id="isbnHid" inputmode="numeric" autocomplete="off" placeholder="ISBNを入力して Enter" /></label>
+          <label class="f">手入力・リーダー読み取り<input type="text" id="isbnHid" inputmode="numeric" autocomplete="off" placeholder="ISBNか雑誌の番号を入力して Enter" /></label>
           <div class="hrow" style="margin-top:12px"><label class="f" style="min-width:160px">棚(全冊共通・任意)<select id="bShelf"><option value="">未設定</option>{shelves.map((s) => <option value={s.id}>{s.kind}{s.number}({s.tiers}段)</option>)}</select></label>
             <label class="f" style="width:100px">段<input type="number" id="bTier" min={1} max={99} /></label></div>
         </div><div>
-          <table class="t scanlist"><thead><tr><th>ISBN</th><th>状態</th><th></th></tr></thead><tbody id="isbnList"><tr class="empty"><td colspan={3} class="muted">まだ読み取っていません</td></tr></tbody></table>
+          <table class="t scanlist"><thead><tr><th>番号</th><th>状態</th><th></th></tr></thead><tbody id="isbnList"><tr class="empty"><td colspan={3} class="muted">まだ読み取っていません</td></tr></tbody></table>
           <div class="hrow" style="margin-top:12px"><button class="primary" type="button" id="isbnGo" disabled>まとめて登録</button><button class="secondary" type="button" id="isbnClear" disabled>一覧を空にする</button><span id="isbnSum" class="muted" style="font-size:13px"></span></div>
         </div></div></div>
       <div class="box sans"><h2>ISBNから所蔵を登録(1冊ずつ)</h2>
         <form method="post" action="/admin/catalog/register" class="stack" style="max-width:none;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));align-items:end"><Csrf token={csrf} />
-          <label class="f">ISBN(10/13桁)<input type="text" name="isbn" required placeholder="978-4-00-310101-8" /></label>
+          <label class="f">ISBN(10/13桁)か雑誌の番号<input type="text" name="isbn" required placeholder="978-4-00-310101-8" /></label>
           <label class="f">管理番号(空欄で自動採番 / 先行発行済みのしおり番号も可)<input type="text" name="control" placeholder="B000001" /></label>
           <label class="f">棚(任意)<select name="shelf_id"><option value="">未設定</option>{shelves.map((s) => <option value={s.id}>{s.kind}{s.number}({s.tiers}段)</option>)}</select></label>
           <label class="f">段(任意)<input type="number" name="tier" min={1} max={99} /></label>
-          <label class="f">書誌が取得できない場合の書名(任意)<input type="text" name="manual_title" /></label>
+          <label class="f">書名・雑誌名(取得できない場合や初めての雑誌)<input type="text" name="manual_title" /></label>
           <button class="primary" type="submit">登録</button></form>
         <p class="muted" style="font-size:12px">書誌は openBD / 国立国会図書館サーチ / Google Books から取得します。同じISBNの書誌は再利用され、複数冊を別の管理番号で登録できます。</p></div>
       <form method="get" class="hrow sans" style="margin:20px 0"><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
-      <div class="tablewrap"><table class="t"><thead><tr><th>書名</th><th>著者</th><th>ISBN</th><th>所蔵</th><th></th></tr></thead><tbody>
+      <div class="tablewrap"><table class="t"><thead><tr><th>書名</th><th>著者</th><th>ISBN / JAN</th><th>所蔵</th><th></th></tr></thead><tbody>
         {rows.map((r) => <tr><td><a href={`/books/${r.id}`}>{r.title}</a></td><td>{r.authors}</td><td>{r.isbn13}</td><td>{r.n}冊</td><td><a class="secondary small" href={`/admin/books/${r.id}`}>所蔵一覧・編集</a></td></tr>)}</tbody></table></div>
       <div class="pager">{page > 1 && <a class="secondary" href={`/admin/catalog?q=${encodeURIComponent(q)}&page=${page - 1}`}>前へ</a>}{rows.length === 30 && <a class="secondary" href={`/admin/catalog?q=${encodeURIComponent(q)}&page=${page + 1}`}>次へ</a>}</div>
     </Page>), ['/scanner.js', '/isbnbatch.js']);
@@ -229,18 +230,25 @@ export async function registerItem(db: D1Database, manifestationId: string, cont
   catch { return { ok: false, error: `${formatControl(n)} は既に使われています` }; }
   return { ok: true, control: n };
 }
-/** ISBNから書誌を用意して所蔵を1件登録(フォーム登録・連続登録で共用) */
-async function registerByIsbn(db: D1Database, f: { isbn: string; control?: string; shelf_id?: string; tier?: string | number; manual_title?: string }): Promise<{ ok: true; control: number; mid: string; title: string } | { ok: false; error: string }> {
-  const isbn = normalizeIsbn(String(f.isbn ?? '')); if (!isbn) return { ok: false, error: 'ISBNが正しくありません(10桁/13桁・チェックディジットを検証しています)' };
+/** ISBN(または雑誌のJAN)から書誌を用意して所蔵を1件登録(フォーム登録・連続登録で共用) */
+async function registerByIsbn(db: D1Database, f: { isbn: string; control?: string; shelf_id?: string; tier?: string | number; manual_title?: string }): Promise<{ ok: true; control: number; mid: string; title: string } | { ok: false; error: string; need_title?: boolean }> {
+  const mag = parseMagazineJan(String(f.isbn ?? ''));
+  const isbn = mag ? '' : normalizeIsbn(String(f.isbn ?? '')); if (!mag && !isbn) return { ok: false, error: 'ISBNが正しくありません(10桁/13桁・チェックディジットを検証しています)' };
   const ctlRaw = String(f.control ?? '').trim(); const ctl = ctlRaw ? parseControl(ctlRaw) : null;
   if (ctlRaw && !ctl) return { ok: false, error: '管理番号の形式が正しくありません' };
-  let mid: string | null = (await db.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string }>())?.id ?? null;
-  if (!mid) {
+  let mid: string | null = null;
+  if (mag) {
+    const issue = await upsertMagazineIssue(db, mag, String(f.manual_title ?? ''));
+    if (!issue) return { ok: false, need_title: true, error: '初めての雑誌です。雑誌名を入力してください' };
+    mid = issue.id;
+  } else if (isbn) mid = (await db.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string }>())?.id ?? null;
+  if (!mid && isbn) {
     const b = await lookupIsbn(isbn);
     if (b) mid = await upsertManifestation(db, b);
     else if (String(f.manual_title ?? '').trim()) mid = await upsertManifestation(db, { isbn13: isbn, title: String(f.manual_title).trim().slice(0, 200), authors: '', publisher: '', source: '手入力' });
     else return { ok: false, error: '書誌を取得できませんでした。書名を手入力して登録してください' };
   }
+  if (!mid) return { ok: false, error: '登録できませんでした' };
   const tier = f.tier ? parseInt(String(f.tier), 10) : null;
   const r = await registerItem(db, mid, ctl, String(f.shelf_id ?? '') || null, tier);
   if (!r.ok) return r;
@@ -268,12 +276,12 @@ admin.get('/admin/books/:id', async (c) => {
   return AL(c, m.title, (
     <Page><p class="sans"><a href="/admin/catalog" style="text-decoration:underline">← 書誌・所蔵管理</a></p><h1 class="pt">{m.title}</h1>
       <div class="detail"><img class="cover" src={`/cover/${m.id}`} alt="" /><div class="sans">
-        <p>{m.authors} / {m.publisher} / ISBN {m.isbn13}<br /><span class="muted">取得元: {m.source}</span></p>
+        <p>{m.authors} / {m.publisher} / {m.jan ? `雑誌JAN ${m.jan}` : `ISBN ${m.isbn13}`}<br /><span class="muted">取得元: {m.source}</span></p>
         <form method="post" action={`/admin/books/${id}/cover-reset`}><Csrf token={csrf} /><button class="secondary small" type="submit">書影を再検索</button></form>
         <h2 class="section-title">書誌を編集</h2>
         <form method="post" action={`/admin/books/${id}/update`} class="stack"><Csrf token={csrf} />
           <label class="f">書名<input type="text" name="title" value={m.title} required /></label><label class="f">著者<input type="text" name="authors" value={m.authors} /></label>
-          <label class="f">出版社<input type="text" name="publisher" value={m.publisher} /></label><label class="f">シリーズ<input type="text" name="series" value={m.series ?? ''} /></label>
+          <label class="f">出版社<input type="text" name="publisher" value={m.publisher} /></label><label class="f">{m.jan ? '雑誌名(直すと次の号から反映)' : 'シリーズ'}<input type="text" name="series" value={m.series ?? ''} /></label>
           <label class="f">分類(NDC)<input type="text" name="ndc" value={m.ndc ?? ''} /></label><label class="f">件名<input type="text" name="subjects" value={m.subjects ?? ''} /></label>
           <div><button class="primary" type="submit">保存</button></div></form></div></div>
       <h2 class="section-title">所蔵冊子</h2>
@@ -284,6 +292,9 @@ admin.post('/admin/books/:id/update', async (c) => {
   const f = await c.req.parseBody(), id = c.req.param('id'); const t = String(f.title ?? '').trim(); if (!t) return go(c, '/admin/books/' + id, undefined, '書名は必須です');
   const s = (k: string) => String(f[k] ?? '').trim().slice(0, 500) || null;
   await c.env.DB.prepare("UPDATE manifestations SET title=?,authors=?,publisher=?,series=?,ndc=?,subjects=?,updated_at=datetime('now') WHERE id=?").bind(t.slice(0, 300), s('authors') ?? '', s('publisher') ?? '', s('series'), s('ndc'), s('subjects'), id).run();
+  const jan = (await c.env.DB.prepare('SELECT jan FROM manifestations WHERE id=?').bind(id).first<{ jan: string | null }>())?.jan;
+  const mag = jan ? parseMagazineJan(jan) : null;
+  if (mag && s('series')) await c.env.DB.prepare('UPDATE magazines SET title=? WHERE code=?').bind(s('series'), mag.key).run();
   await audit(c.env.DB, c.get('user'), 'manifestation_update', id); return go(c, '/admin/books/' + id, '保存しました');
 });
 admin.post('/admin/books/:id/cover-reset', async (c) => {

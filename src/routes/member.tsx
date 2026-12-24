@@ -10,6 +10,7 @@ import { qrSvg } from '../lib/qr';
 import { jstDate, audit } from '../lib/db';
 import { lookupIsbn } from '../lib/books';
 import { normalizeIsbn } from '../lib/isbn';
+import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
 import { upsertManifestation } from '../lib/catalog';
 import { loginMethodCount } from '../lib/passkey';
@@ -59,11 +60,11 @@ member.get('/my-library', async (c) => {
       </div>
       <form method="post" action="/my-library/wishlist/add" class="stack wishform">
         <Csrf token={csrf} />
-        <label class="f">ISBN<input type="text" name="isbn" id="wishIsbn" autocomplete="off" required placeholder="978-4-..." /></label><label class="f">メモ<input type="text" name="memo" maxlength={200} /></label>
+        <label class="f">ISBN・雑誌の番号<input type="text" name="isbn" id="wishIsbn" autocomplete="off" required placeholder="978-4-..." /></label><label class="f">メモ<input type="text" name="memo" maxlength={200} /></label>
         <label class="f">優先度<select name="priority"><option value="1">高</option><option value="2" selected>中</option><option value="3">低</option></select></label><button class="primary" type="submit">追加</button></form>
       <p class="notice">未所有の本を保存する個人リストです。登録しても蔵書(所蔵)にはならず、購入リクエストにもなりません。</p>
       {wish.length > 0 && <div class="tablewrap"><table class="t"><tbody>{wish.map((w) => <tr><td><img src={`/cover/${w.mid}`} alt="" width="42" height="60" style="object-fit:cover" loading="lazy" /></td>
-        <td><strong>{w.title}</strong><br /><span class="muted">{w.authors} / {w.isbn13}</span>{w.owned > 0 && <> <a class="badge" href={`/books/${w.mid}`}>蔵書あり</a></>}</td>
+        <td><strong>{w.title}</strong><br /><span class="muted">{w.authors}{w.isbn13 ? ` / ${w.isbn13}` : ''}</span>{w.owned > 0 && <> <a class="badge" href={`/books/${w.mid}`}>蔵書あり</a></>}</td>
         <td><form method="post" action={`/my-library/wishlist/${w.id}/update`} class="hrow"><Csrf token={csrf} /><select name="priority" aria-label="優先度">{[1, 2, 3].map((p) => <option value={p} selected={w.priority === p}>{pr[p]}</option>)}</select><input type="text" name="memo" value={w.memo} maxlength={200} aria-label="メモ" /><button class="secondary small" type="submit">保存</button></form></td>
         <td><form method="post" action={`/my-library/wishlist/${w.id}/delete`}><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></td></tr>)}</tbody></table></div>}
       <h2 class="section-title" id="settings">利用者設定</h2>
@@ -98,14 +99,16 @@ member.post('/my-library/reservations/:id/cancel', async (c) => {
 });
 /** ISBNから「気になった本」に追加(フォームとカメラ読み取りで共用)。所蔵は作らない */
 async function addWish(db: D1Database, userId: string, raw: string, memo: string, priority: string): Promise<{ ok: true; title: string } | { ok: false; error: string }> {
-  const isbn = normalizeIsbn(raw);
-  if (!isbn) return { ok: false, error: 'ISBNが正しくありません' };
-  let m = await db.prepare('SELECT id,title FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string; title: string }>();
-  if (!m) {
+  const mag = parseMagazineJan(raw), isbn = mag ? null : normalizeIsbn(raw);
+  if (!mag && !isbn) return { ok: false, error: 'ISBNが正しくありません' };
+  let m = mag ? await upsertMagazineIssue(db, mag, '') : await db.prepare('SELECT id,title FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string; title: string }>();
+  if (mag && !m) return { ok: false, error: 'この雑誌はまだ登録されていません。管理者が一度登録すると読み取れるようになります' };
+  if (!m && isbn) {
     const b = await lookupIsbn(isbn);
     if (!b) return { ok: false, error: '書誌情報を取得できませんでした(ISBNをご確認ください)' };
     m = { id: await upsertManifestation(db, b), title: b.title };
   }
+  if (!m) return { ok: false, error: '追加できませんでした' };
   const pr = Math.min(3, Math.max(1, parseInt(priority, 10) || 2));
   try { await db.prepare('INSERT INTO wishlist(id,user_id,manifestation_id,memo,priority) VALUES(?,?,?,?,?)').bind(uuid(), userId, m.id, memo.slice(0, 200), pr).run(); }
   catch { return { ok: false, error: `「${m.title}」は既に登録されています` }; }

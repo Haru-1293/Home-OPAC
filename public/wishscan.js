@@ -32,7 +32,7 @@
     try {
       wrap.hidden = false; hint('カメラを起動しています…');
       cam = await window.Scanner.startIsbnCamera(video, add, { onAmbiguous: () => hint('バーコードが複数見えています。1冊ずつ枠に入れてください'), onOutside: () => hint('バーコードを枠の中に入れてください') });
-      btn.textContent = 'カメラを停止'; hint('978か979で始まる上段のバーコードを枠に合わせてください。続けて何冊でも読み取れます');
+      btn.textContent = 'カメラを停止'; hint('本は978か979で始まる上段、雑誌は491で始まるバーコードを枠に合わせてください。続けて何冊でも読み取れます');
     } catch (e) { wrap.hidden = true; hint('カメラを起動できませんでした。ブラウザのカメラ許可とHTTPS接続をご確認ください'); }
     starting = false;
   });
