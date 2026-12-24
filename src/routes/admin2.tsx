@@ -17,16 +17,16 @@ admin2.use('/admin/*', requireAdmin);
 
 // ================= 貸出・返却・延長 =================
 admin2.get('/admin/circulation', (c) => AL(c, '貸出・返却・延長', (
-  <Page><span class="eyebrow">CIRCULATION</span><h1 class="pt">貸出・返却・延長</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+  <Page><h1 class="pt">貸出・返却・延長</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
     <div class="modebar" id="modes" role="group" aria-label="モード"><button type="button" data-mode="loan" aria-pressed="true">貸出</button><button type="button" data-mode="return" aria-pressed="false">返却</button><button type="button" data-mode="renew" aria-pressed="false">延長</button></div>
     <div class="scan sans">
       <div><div class="box"><label class="f">HIDリーダー入力(Code 128 + Enter)<input id="codeIn" type="text" autocomplete="off" autofocus placeholder="読み取り待機中" /></label>
-        <div class="row" style="margin-top:10px"><button type="button" class="secondary" id="camBtn">カメラで読み取る</button></div>
+        <div class="hrow" style="margin-top:10px"><button type="button" class="secondary" id="camBtn">カメラで読み取る</button></div>
         <div id="camWrap" hidden style="margin-top:12px"><div class="cam"><video id="camVideo" playsinline muted></video><div class="frame"></div></div><p class="muted" style="font-size:12px">QRのみ。中央の枠に収めてください。</p></div>
         <p class="muted" style="font-size:12px;margin-bottom:0">操作コード(Code 128): CMD-LOAN / CMD-RETURN / CMD-RENEW / CMD-CONFIRM / CMD-CANCEL</p></div></div>
       <div><div class="box" id="cardBox"><strong>貸出先</strong>: <span id="cardName" class="muted">利用者の貸出カードを読み取ってください</span> <button type="button" class="secondary small" id="cardClear" hidden>解除</button></div>
         <div class="tablewrap"><table class="t scanlist"><thead><tr><th>管理番号</th><th>書名</th><th>状態</th><th>操作</th><th></th></tr></thead><tbody id="list"><tr><td colspan={5} class="muted">読み取った資料がここに並びます</td></tr></tbody></table></div>
-        <div class="row" style="margin-top:12px"><button type="button" class="primary" id="confirmBtn" disabled>確定する</button><button type="button" class="secondary" id="cancelBtn">未確定を破棄</button></div>
+        <div class="hrow" style="margin-top:12px"><button type="button" class="primary" id="confirmBtn" disabled>確定する</button><button type="button" class="secondary" id="cancelBtn">未確定を破棄</button></div>
         <div id="result" role="status" style="margin-top:12px"></div></div></div></Page>), ['/scanner.js', '/circulation.js']));
 
 admin2.get('/admin/api/card', async (c) => {
@@ -66,16 +66,16 @@ admin2.get('/admin/invites', async (c) => {
   const shown = c.req.query('code'); const showUrl = c.req.query('admin_url');
   const sl: Record<string, string> = { active: '有効', paused: '停止中', revoked: '無効' };
   return AL(c, '招待', (
-    <Page><span class="eyebrow">INVITATIONS</span><h1 class="pt">招待</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
-      <div class="box sans"><h2>登録方式</h2><form method="post" action="/admin/invites/mode" class="row"><Csrf token={csrf} />
+    <Page><h1 class="pt">招待</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+      <div class="box sans"><h2>登録方式</h2><form method="post" action="/admin/invites/mode" class="hrow"><Csrf token={csrf} />
         <select name="mode" style="max-width:320px">{[['invite', '招待制(招待コードが必要)'], ['approval', '管理者承認制'], ['open', '公開登録']].map(([v, l]) => <option value={v} selected={mode === v}>{l}</option>)}</select><button class="primary" type="submit">変更</button></form></div>
       <h2 class="section-title">一般利用者向け招待コード</h2>
-      <div class="box sans"><form method="post" action="/admin/invites/code" class="row"><Csrf token={csrf} /><label class="f">コード(空欄で自動生成)<input type="text" name="code" maxlength={40} pattern="[A-Za-z0-9_\-]*" /></label><label class="f">ラベル<input type="text" name="label" maxlength={60} /></label><button class="primary" type="submit" style="align-self:end">発行</button></form>
+      <div class="box sans"><form method="post" action="/admin/invites/code" class="hrow"><Csrf token={csrf} /><label class="f">コード(空欄で自動生成)<input type="text" name="code" maxlength={40} pattern="[A-Za-z0-9_\-]*" /></label><label class="f">ラベル<input type="text" name="label" maxlength={60} /></label><button class="primary" type="submit" style="align-self:end">発行</button></form>
         <p class="muted" style="font-size:12px">有効期限なし・使用回数無制限。停止・再開・無効化できます。招待コードだけでは管理者権限は付与されません。</p></div>
       <div class="tablewrap"><table class="t"><thead><tr><th>コード</th><th>ラベル</th><th>状態</th><th>利用数</th><th>招待URL / QR</th><th>操作</th></tr></thead><tbody>
         {codes.map((k) => <tr><td><strong>{k.code}</strong></td><td>{k.label}</td><td><span class={`badge ${k.status === 'active' ? '' : 'gray'}`}>{sl[k.status]}</span></td><td>{k.uses}</td>
           <td>{k.status === 'active' && <details><summary>{`${base}/login?invite=${k.code}`}</summary><div style="width:140px" dangerouslySetInnerHTML={{ __html: qrSvg(`${base}/login?invite=${k.code}`) }} /></details>}</td>
-          <td class="row">{k.status === 'active' ? <form method="post" action={`/admin/invites/code/${k.id}/paused`}><Csrf token={csrf} /><button class="secondary small" type="submit">停止</button></form> : k.status === 'paused' ? <form method="post" action={`/admin/invites/code/${k.id}/active`}><Csrf token={csrf} /><button class="secondary small" type="submit">再開</button></form> : null}
+          <td class="hrow">{k.status === 'active' ? <form method="post" action={`/admin/invites/code/${k.id}/paused`}><Csrf token={csrf} /><button class="secondary small" type="submit">停止</button></form> : k.status === 'paused' ? <form method="post" action={`/admin/invites/code/${k.id}/active`}><Csrf token={csrf} /><button class="secondary small" type="submit">再開</button></form> : null}
             {k.status !== 'revoked' && <form method="post" action={`/admin/invites/code/${k.id}/revoked`}><Csrf token={csrf} /><button class="danger small" type="submit">無効化</button></form>}</td></tr>)}</tbody></table></div>
       {shown && <p class="flash ok">発行したコード: <strong>{shown}</strong></p>}
       <h2 class="section-title">管理者を招待</h2>
@@ -85,7 +85,7 @@ admin2.get('/admin/invites', async (c) => {
       {showUrl && <div class="flash ok" style="word-break:break-all">メールを送信できなかったため、招待URLを直接お渡しください(この画面を閉じると再表示できません): <br /><strong>{showUrl}</strong></div>}
       <div class="tablewrap"><table class="t"><thead><tr><th>招待先</th><th>状態</th><th>作成</th><th>期限</th><th>操作</th></tr></thead><tbody>
         {admins.map((a) => { const exp = a.status === 'pending' && a.expires_at <= ts(); const st = exp ? 'expired' : a.status; return <tr><td>{a.email}</td><td>{({ pending: '送信済み(未使用)', used: '使用済み', revoked: '取り消し', expired: '期限切れ' } as any)[st]}</td><td>{fmtDate(a.created_at)}</td><td>{a.expires_at}</td>
-          <td class="row">{(st === 'pending' || st === 'expired') && <form method="post" action={`/admin/invites/admin/${a.id}/resend`}><Csrf token={csrf} /><button class="secondary small" type="submit">再送(新しいURL)</button></form>}
+          <td class="hrow">{(st === 'pending' || st === 'expired') && <form method="post" action={`/admin/invites/admin/${a.id}/resend`}><Csrf token={csrf} /><button class="secondary small" type="submit">再送(新しいURL)</button></form>}
             {st === 'pending' && <form method="post" action={`/admin/invites/admin/${a.id}/revoke`}><Csrf token={csrf} /><button class="danger small" type="submit">取り消し</button></form>}</td></tr>; })}</tbody></table></div>
     </Page>), ['/app.js']);
 });
@@ -117,10 +117,10 @@ admin2.get('/admin/users', async (c) => {
   const rows = (await c.env.DB.prepare(`SELECT u.id,u.display_name,u.email,u.role,u.status,u.created_at,(SELECT COUNT(*) FROM loans l WHERE l.user_id=u.id AND l.returned_at IS NULL) loans,(SELECT GROUP_CONCAT(provider) FROM identities i WHERE i.user_id=u.id) provs FROM users u ORDER BY (u.status='pending') DESC, u.created_at`).all<any>()).results;
   const sl: Record<string, string> = { active: '有効', pending: '承認待ち', suspended: '停止中' };
   return AL(c, '利用者管理', (
-    <Page><span class="eyebrow">USERS</span><h1 class="pt">利用者管理</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+    <Page><h1 class="pt">利用者管理</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
       <div class="tablewrap"><table class="t"><thead><tr><th>名前</th><th>メール</th><th>権限</th><th>状態</th><th>連携</th><th>貸出中</th><th>操作</th></tr></thead><tbody>
         {rows.map((u) => <tr><td>{u.display_name}{u.id === me.id && <span class="badge">自分</span>}</td><td>{u.email ?? ''}</td><td>{u.role === 'admin' ? <span class="badge loan">管理者</span> : '一般'}</td><td><span class={`badge ${u.status === 'active' ? '' : 'bad'}`}>{sl[u.status]}</span></td><td>{u.provs}</td><td>{u.loans}</td>
-          <td class="row">{u.status === 'pending' && <form method="post" action={`/admin/users/${u.id}/status/active`}><Csrf token={csrf} /><button class="primary small" type="submit">承認</button></form>}
+          <td class="hrow">{u.status === 'pending' && <form method="post" action={`/admin/users/${u.id}/status/active`}><Csrf token={csrf} /><button class="primary small" type="submit">承認</button></form>}
             {u.id !== me.id && u.status === 'active' && <form method="post" action={`/admin/users/${u.id}/status/suspended`} data-confirm="この利用者を停止します(セッションも終了します)。よろしいですか?"><Csrf token={csrf} /><button class="danger small" type="submit">停止</button></form>}
             {u.id !== me.id && u.status === 'suspended' && <form method="post" action={`/admin/users/${u.id}/status/active`}><Csrf token={csrf} /><button class="secondary small" type="submit">再開</button></form>}
             {u.id !== me.id && u.role === 'admin' && <form method="post" action={`/admin/users/${u.id}/demote`} data-confirm="管理者権限を外します。よろしいですか?"><Csrf token={csrf} /><button class="secondary small" type="submit">管理者を解除</button></form>}
@@ -145,12 +145,12 @@ admin2.get('/admin/settings', async (c) => {
   const hasPh = !!(await g('placeholder_cover_data', ''));
   const F = ({ k, l, v }: { k: string; l: string; v: string }) => <label class="f">{l}<input type="number" name={k} min={0} max={365} value={v} required /></label>;
   return AL(c, '設定', (
-    <Page narrow><span class="eyebrow">SETTINGS</span><h1 class="pt">設定</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+    <Page narrow><h1 class="pt">設定</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
       <div class="box sans"><h2>貸出ルール</h2><form method="post" action="/admin/settings" class="stack"><Csrf token={csrf} />
         <F k="loan_days" l="貸出期間(日)" v={await g('loan_days', '14')} /><F k="renew_days" l="延長1回あたりの日数" v={await g('renew_days', '14')} /><F k="max_renewals" l="延長できる回数" v={await g('max_renewals', '2')} /><F k="max_loans" l="1人あたりの貸出上限冊数" v={await g('max_loans', '10')} />
         <div><button class="primary" type="submit">保存</button></div></form></div>
       <div class="box sans"><h2>代替書影</h2><p class="muted" style="font-size:12px">全ての取得元で書影が取得できなかった場合に表示する画像(PNG/JPEG/WebP、200KBまで)。{hasPh ? '現在: 設定済み' : '現在: 標準の代替画像'}</p>
-        <form method="post" action="/admin/settings/placeholder" enctype="multipart/form-data" class="stack"><Csrf token={csrf} /><input type="file" name="file" accept="image/png,image/jpeg,image/webp" /><div class="row"><button class="primary" type="submit">アップロード</button>{hasPh && <button class="secondary" type="submit" name="clear" value="1">標準に戻す</button>}</div></form></div>
+        <form method="post" action="/admin/settings/placeholder" enctype="multipart/form-data" class="stack"><Csrf token={csrf} /><input type="file" name="file" accept="image/png,image/jpeg,image/webp" /><div class="hrow"><button class="primary" type="submit">アップロード</button>{hasPh && <button class="secondary" type="submit" name="clear" value="1">標準に戻す</button>}</div></form></div>
     </Page>));
 });
 admin2.post('/admin/settings', async (c) => {
@@ -173,11 +173,11 @@ admin2.get('/admin/mail', async (c) => {
   const tpls = (await db.prepare('SELECT * FROM mail_templates ORDER BY name').all<any>()).results;
   const logs = (await db.prepare('SELECT * FROM mail_log ORDER BY id DESC LIMIT 30').all<any>()).results;
   return AL(c, 'メール配信', (
-    <Page><span class="eyebrow">MAIL</span><h1 class="pt">メール配信</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+    <Page><h1 class="pt">メール配信</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
       <h2 class="section-title">送信アカウント</h2>
       <div class="tablewrap"><table class="t"><tbody>{accs.length === 0 && <tr><td class="muted">未設定です。下のフォームから追加してください。</td></tr>}
         {accs.map((a) => <tr><td>{a.label}{a.is_default ? <span class="badge">既定</span> : null}</td><td>{({ gmail: 'Gmail(OAuth)', microsoft: 'Microsoft(OAuth)', smtp: 'SMTP' } as any)[a.kind]}</td><td>{a.from_address}</td>
-          <td class="row"><form method="post" action={`/admin/mail/accounts/${a.id}/default`}><Csrf token={csrf} /><button class="secondary small" type="submit">既定にする</button></form><form method="post" action={`/admin/mail/accounts/${a.id}/test`}><Csrf token={csrf} /><button class="secondary small" type="submit">テスト送信(自分宛)</button></form>
+          <td class="hrow"><form method="post" action={`/admin/mail/accounts/${a.id}/default`}><Csrf token={csrf} /><button class="secondary small" type="submit">既定にする</button></form><form method="post" action={`/admin/mail/accounts/${a.id}/test`}><Csrf token={csrf} /><button class="secondary small" type="submit">テスト送信(自分宛)</button></form>
             <form method="post" action={`/admin/mail/accounts/${a.id}/delete`} data-confirm="送信アカウントを削除します。"><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></td></tr>)}</tbody></table></div>
       <div class="box sans" style="margin-top:14px"><h2>SMTPアカウントを追加</h2><form method="post" action="/admin/mail/accounts/smtp" class="stack" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));max-width:none"><Csrf token={csrf} />
         <label class="f">表示名<input type="text" name="label" required /></label><label class="f">送信元アドレス<input type="email" name="from" required /></label><label class="f">ホスト<input type="text" name="host" required placeholder="smtp.example.com" /></label><label class="f">ポート<input type="number" name="port" value="587" required /></label>

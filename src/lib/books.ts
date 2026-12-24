@@ -96,4 +96,4 @@ export async function fetchCover(url: string): Promise<CoverResult> {
     return { ok: false, permanent: true };
   } catch { return { ok: false, permanent: false }; }
 }
-export const PLACEHOLDER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 170"><rect width="120" height="170" fill="#e7eee7"/><rect x="8" y="8" width="104" height="154" fill="none" stroke="#b28d56"/><text x="60" y="88" text-anchor="middle" font-family="serif" font-size="14" fill="#293e35">書影なし</text></svg>`;
+export const PLACEHOLDER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 170"><rect width="120" height="170" fill="#e9ecef"/><rect x="8" y="8" width="104" height="154" fill="none" stroke="#adb5bd"/><text x="60" y="88" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#495057">書影なし</text></svg>`;

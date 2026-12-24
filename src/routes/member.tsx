@@ -34,7 +34,7 @@ member.get('/my-library', async (c) => {
   const pr = ['', '高', '中', '低'];
   return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js", "/passkey.js"]} ok={c.req.query('m')?.slice(0, 200)} err={c.req.query('e')?.slice(0, 200)}>
     <Page>
-      <span class="eyebrow">MY LIBRARY</span><h1 class="pt">マイライブラリ</h1>
+      <h1 class="pt">マイライブラリ</h1>
       <h2 class="section-title" id="loans">貸出中の本</h2>
       {loans.length === 0 ? <p class="sans muted">貸出中の本はありません。</p> : <div class="tablewrap"><table class="t"><thead><tr><th>管理番号</th><th>書名</th><th>返却期限</th><th>延長回数</th><th></th></tr></thead><tbody>
         {loans.map((l) => <tr><td>{formatControl(l.control_number)}</td><td>{l.mid ? <a href={`/books/${l.mid}`}>{l.title}</a> : l.title}</td><td>{l.due_date} {l.due_date < today && <span class="badge bad">期限超過</span>}</td><td>{l.renewals}</td>
@@ -57,20 +57,20 @@ member.get('/my-library', async (c) => {
       <p class="notice">未所有の本を保存する個人リストです。登録しても蔵書(所蔵)にはならず、購入リクエストにもなりません。</p>
       {wish.length > 0 && <div class="tablewrap"><table class="t"><tbody>{wish.map((w) => <tr><td><img src={`/cover/${w.mid}`} alt="" width="42" height="60" style="object-fit:cover" loading="lazy" /></td>
         <td><strong>{w.title}</strong><br /><span class="muted">{w.authors} / {w.isbn13}</span>{w.owned > 0 && <> <a class="badge" href={`/books/${w.mid}`}>蔵書あり</a></>}</td>
-        <td><form method="post" action={`/my-library/wishlist/${w.id}/update`} class="row"><Csrf token={csrf} /><select name="priority" aria-label="優先度">{[1, 2, 3].map((p) => <option value={p} selected={w.priority === p}>{pr[p]}</option>)}</select><input type="text" name="memo" value={w.memo} maxlength={200} aria-label="メモ" /><button class="secondary small" type="submit">保存</button></form></td>
+        <td><form method="post" action={`/my-library/wishlist/${w.id}/update`} class="hrow"><Csrf token={csrf} /><select name="priority" aria-label="優先度">{[1, 2, 3].map((p) => <option value={p} selected={w.priority === p}>{pr[p]}</option>)}</select><input type="text" name="memo" value={w.memo} maxlength={200} aria-label="メモ" /><button class="secondary small" type="submit">保存</button></form></td>
         <td><form method="post" action={`/my-library/wishlist/${w.id}/delete`}><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></td></tr>)}</tbody></table></div>}
       <h2 class="section-title" id="settings">利用者設定</h2>
       <div class="box sans"><h2>連携アカウント</h2>
         <ul class="list">{ids.map((i) => <li><span>{i.provider === 'google' ? 'Google' : 'Microsoft'}　<span class="muted">{i.email ?? ''}</span></span>
           {ids.length + pks.length > 1 && <form method="post" action={`/my-library/unlink/${i.id}`}><Csrf token={csrf} /><button class="danger small" type="submit">連携解除</button></form>}</li>)}</ul>
-        <div class="row" style="margin-top:12px">{provs.filter((p) => !ids.some((i) => i.provider === p.id)).map((p) => <a class="secondary small" href={`/auth/start/${p.id}?purpose=link&_csrf=${encodeURIComponent(csrf)}`}>{p.label}を連携</a>)}</div>
+        <div class="hrow" style="margin-top:12px">{provs.filter((p) => !ids.some((i) => i.provider === p.id)).map((p) => <a class="secondary small" href={`/auth/start/${p.id}?purpose=link&_csrf=${encodeURIComponent(csrf)}`}>{p.label}を連携</a>)}</div>
         <p class="muted" style="font-size:12px">メールアドレスが同じでも自動では統合されません。連携はログイン中にここから行います。</p></div>
       <div class="box sans"><h2>パスキー</h2>
         <p class="muted" style="font-size:12px">このサイト専用のパスキーを追加すると、指紋・顔・PINなどでGoogle/Microsoftを介さずにログインできます(パスワードではありません)。ログイン画面の「パスキーでログイン」から使えます。パスキーはこのサイトのドメインに紐づきます。</p>
         <ul class="list">{pks.length === 0 && <li class="muted">登録済みのパスキーはありません。</li>}{pks.map((k) => <li><span>{k.name}{k.backed_up ? <span class="badge">同期あり</span> : null}<br /><span class="muted">登録 {String(k.created_at).slice(0, 10)}{k.last_used_at ? ` / 最終利用 ${String(k.last_used_at).slice(0, 10)}` : ''}</span></span>
-          <span class="row"><form method="post" action={`/my-library/passkeys/${k.id}/rename`} class="row"><Csrf token={csrf} /><input type="text" name="name" value={k.name} maxlength={40} style="width:150px" aria-label="パスキー名" /><button class="secondary small" type="submit">名前変更</button></form>
+          <span class="hrow"><form method="post" action={`/my-library/passkeys/${k.id}/rename`} class="hrow"><Csrf token={csrf} /><input type="text" name="name" value={k.name} maxlength={40} style="width:150px" aria-label="パスキー名" /><button class="secondary small" type="submit">名前変更</button></form>
             <form method="post" action={`/my-library/passkeys/${k.id}/delete`} data-confirm="このパスキーを削除します。よろしいですか?"><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></span></li>)}</ul>
-        <div class="row" style="margin-top:12px"><input type="text" id="pkName" placeholder="名前(例: iPhone)" maxlength={40} style="max-width:220px" aria-label="新しいパスキーの名前" /><button type="button" class="primary small" id="pkAdd" hidden>パスキーを追加</button><span id="pkMsg" class="muted" role="status"></span></div></div>
+        <div class="hrow" style="margin-top:12px"><input type="text" id="pkName" placeholder="名前(例: iPhone)" maxlength={40} style="max-width:220px" aria-label="新しいパスキーの名前" /><button type="button" class="primary small" id="pkAdd" hidden>パスキーを追加</button><span id="pkMsg" class="muted" role="status"></span></div></div>
       <div class="box sans"><h2>表示名</h2><form method="post" action="/my-library/profile" class="stack"><Csrf token={csrf} /><label class="f">表示名<input type="text" name="name" value={u.displayName} maxlength={60} required /></label><div><button class="primary" type="submit">保存</button></div></form></div>
       <div class="box sans"><h2>ログイン中の端末(セッション)</h2><ul class="list">{sess.map((s) => <li><span>{String(s.created_at)} {s.id_hash === cur && <span class="badge">この端末</span>}<br /><span class="muted">{(s.user_agent || '').slice(0, 80)}</span></span>
         {s.id_hash !== cur && <form method="post" action="/my-library/sessions/revoke"><Csrf token={csrf} /><input type="hidden" name="h" value={s.id_hash} /><button class="danger small" type="submit">終了</button></form>}</li>)}</ul></div>

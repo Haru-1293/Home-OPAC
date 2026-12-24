@@ -2,7 +2,9 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { Layout, Page, Csrf, statusBadge, fmtDate } from '../views/layout';
 import { requireAdmin } from '../middleware';
-import { audit, likeEscape } from '../lib/db';
+import { audit, likeEscape, jstDate } from '../lib/db';
+import { Icon } from '../views/icons';
+import { ADMIN_MENU } from '../views/adminMenu';
 import { formatControl, parseControl, controlDigits } from '../lib/control';
 import { code128Svg } from '../lib/code128';
 import { qrSvg } from '../lib/qr';
@@ -20,15 +22,40 @@ export const AL = (c: any, title: string, children: any, scripts?: string[]) =>
   c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active="admin" appName={c.env.APP_NAME} scripts={scripts} ok={c.req.query('m')?.slice(0, 300)} err={c.req.query('e')?.slice(0, 300)}>{children}</Layout>);
 export const go = (c: any, path: string, m?: string, e?: string) => c.redirect(path + (m ? (path.includes('?') ? '&' : '?') + 'm=' + encodeURIComponent(m) : e ? (path.includes('?') ? '&' : '?') + 'e=' + encodeURIComponent(e) : ''));
 
-const Tile = ({ href, t, s }: { href: string; t: string; s: string }) => <a class="tile" href={href}><strong>{t}</strong><small>{s}</small><span class="arrow">→</span></a>;
 admin.get('/admin', (c) => AL(c, '管理機能', (
-  <Page><span class="eyebrow">ADMIN</span><h1 class="pt">図書室の管理</h1><p class="sans muted">管理者も通常の利用者機能(<a href="/my-library" style="text-decoration:underline">マイライブラリ</a>)を利用できます。</p>
-    <div class="grid" style="margin-top:20px">
-      <Tile href="/admin/circulation" t="貸出・返却・延長" s="利用者カードと資料を連続読み取り" /><Tile href="/admin/catalog" t="書誌・所蔵管理" s="ISBN登録・除籍" /><Tile href="/admin/import" t="CSV一括登録" s="管理番号とISBNから一括登録" />
-      <Tile href="/admin/bookmarks" t="管理しおり" s="管理番号の発行・一括印刷" /><Tile href="/admin/locate" t="資料の所在確認" s="管理コードから書誌・棚・段を確認" /><Tile href="/admin/relocate" t="所蔵場所の変更" s="読み取った資料の棚・段を変更" />
-      <Tile href="/admin/shelves" t="棚の追加・編集" s="棚種・棚番・段数" /><Tile href="/admin/invites" t="招待" s="利用者招待コード・管理者招待" /><Tile href="/admin/users" t="利用者管理" s="利用者情報と権限の管理" />
-      <Tile href="/admin/mail" t="メール配信" s="Gmail・Microsoft・SMTPから送信" /><Tile href="/admin/settings" t="設定" s="貸出期間・登録方式・代替書影" /><Tile href="/admin/audit" t="監査ログ" s="管理操作の履歴" />
-    </div></Page>)));
+  <Page><h1 class="pt">図書室の管理</h1><p class="muted">管理者も通常の利用者機能(<a href="/my-library">マイライブラリ</a>)を利用できます。</p>
+    <div class="grid mt-3">{ADMIN_MENU.map((m) => <a class="tile" href={m.href}><Icon n={m.icon} size={24} /><strong>{m.t}</strong><small>{m.s}</small></a>)}</div></Page>)));
+
+// ================= お知らせ =================
+const NEWS_TAGS = ['お知らせ', '開室', '利用', '新着'];
+admin.get('/admin/news', async (c) => {
+  const rows = (await c.env.DB.prepare('SELECT id,tag,body,created_at FROM announcements ORDER BY created_at DESC, rowid DESC LIMIT 100').all<any>()).results, csrf = c.get('csrf');
+  return AL(c, 'お知らせ', (
+    <Page><h1 class="pt">お知らせ</h1><p><a href="/admin">← 管理機能</a></p>
+      <div class="box"><h2>投稿する</h2><p class="muted">新しい順に3件がトップに表示されます。ログインしていない人にも見えるため、個人名などは書かないでください。</p>
+        <form method="post" action="/admin/news" class="stack"><Csrf token={csrf} />
+          <label class="f">種類<select name="tag">{NEWS_TAGS.map((t) => <option value={t}>{t}</option>)}</select></label>
+          <label class="f">本文(200文字まで)<input type="text" name="body" required maxlength={200} /></label>
+          <button class="primary" type="submit">投稿</button></form></div>
+      <div class="tablewrap"><table class="t"><thead><tr><th>日付</th><th>種類</th><th>本文</th><th>操作</th></tr></thead><tbody>
+        {rows.length === 0 && <tr><td colspan={4} class="muted">お知らせはありません。</td></tr>}
+        {rows.map((r) => <tr><td>{jstDate(new Date(r.created_at.replace(' ', 'T') + 'Z'))}</td><td>{r.tag}</td><td>{r.body}</td>
+          <td><form method="post" action={`/admin/news/${r.id}/delete`}><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></td></tr>)}
+      </tbody></table></div></Page>));
+});
+admin.post('/admin/news', async (c) => {
+  const f = await c.req.parseBody(), u = c.get('user')!;
+  const body = String(f.body ?? '').trim().slice(0, 200), tag = NEWS_TAGS.includes(String(f.tag)) ? String(f.tag) : NEWS_TAGS[0];
+  if (!body) return go(c, '/admin/news', undefined, '本文を入力してください');
+  const id = uuid();
+  await c.env.DB.prepare('INSERT INTO announcements(id,tag,body) VALUES(?,?,?)').bind(id, tag, body).run();
+  await audit(c.env.DB, u, 'news_add', id); return go(c, '/admin/news', '投稿しました');
+});
+admin.post('/admin/news/:id/delete', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM announcements WHERE id=?').bind(id).run();
+  await audit(c.env.DB, c.get('user')!, 'news_delete', id); return go(c, '/admin/news', '削除しました');
+});
 
 // ================= 棚 =================
 const SHELF_SELECT = `SELECT s.*, (SELECT COUNT(*) FROM items i WHERE i.shelf_id=s.id AND i.status<>'withdrawn') cnt FROM shelves s`;
@@ -42,7 +69,7 @@ admin.get('/admin/shelves', async (c) => {
   const rows = (await c.env.DB.prepare(`${SHELF_SELECT} ORDER BY s.kind, s.number`).all<any>()).results, csrf = c.get('csrf');
   const edit = c.req.query('edit');
   return AL(c, '棚の追加・編集', (
-    <Page><span class="eyebrow">SHELVES</span><h1 class="pt">棚の追加・編集</h1>
+    <Page><h1 class="pt">棚の追加・編集</h1>
       <p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
       <div class="box sans"><h2>棚を追加</h2>
         <form method="post" action="/admin/shelves/save" class="stack" style="grid-template-columns:repeat(3,1fr) auto;max-width:none;align-items:end"><Csrf token={csrf} />
@@ -51,12 +78,12 @@ admin.get('/admin/shelves', async (c) => {
       <div class="tablewrap"><table class="t"><thead><tr><th>棚名</th><th>棚種</th><th>棚番</th><th>段数</th><th>所蔵冊数</th><th>状態</th><th>操作</th></tr></thead><tbody>
         {rows.length === 0 && <tr><td colspan={7} class="muted">棚が登録されていません。</td></tr>}
         {rows.map((s) => edit === s.id ? (
-          <tr><td colspan={7}><form method="post" action="/admin/shelves/save" class="row"><Csrf token={csrf} /><input type="hidden" name="id" value={s.id} />
+          <tr><td colspan={7}><form method="post" action="/admin/shelves/save" class="hrow"><Csrf token={csrf} /><input type="hidden" name="id" value={s.id} />
             <input type="text" name="kind" value={s.kind} required maxlength={20} style="width:130px" aria-label="棚種" /><input type="text" name="number" value={s.number} required maxlength={10} style="width:90px" aria-label="棚番" />
             <input type="number" name="tiers" value={s.tiers} min={1} max={99} style="width:90px" aria-label="段数" /><button class="primary small" type="submit">保存</button><a class="secondary small" href="/admin/shelves">中止</a></form></td></tr>
         ) : (
           <tr><td><strong>{s.kind}{s.number}</strong></td><td>{s.kind}</td><td>{s.number}</td><td>{s.tiers}</td><td>{s.cnt}</td><td>{s.active ? <span class="badge">使用中</span> : <span class="badge gray">無効</span>}</td>
-            <td class="row"><a class="secondary small" href={`/admin/shelves?edit=${s.id}`}>編集</a>
+            <td class="hrow"><a class="secondary small" href={`/admin/shelves?edit=${s.id}`}>編集</a>
               <form method="post" action={`/admin/shelves/${s.id}/toggle`}><Csrf token={csrf} /><button class="secondary small" type="submit">{s.active ? '無効化' : '有効化'}</button></form>
               {s.cnt === 0 && <form method="post" action={`/admin/shelves/${s.id}/delete`} data-confirm="この棚を削除します。よろしいですか?"><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form>}</td></tr>))}
       </tbody></table></div>
@@ -116,25 +143,25 @@ admin.post('/admin/api/relocate', async (c) => {
 });
 
 const ScanBox = ({ id }: { id: string }) => (
-  <div class="box sans"><div class="row"><label class="f" style="flex:1;min-width:220px">管理番号 / HIDリーダー入力<input id={id} type="text" inputmode="text" autocomplete="off" autofocus placeholder="B000001 または 000001(Enter)" /></label>
+  <div class="box sans"><div class="hrow"><label class="f" style="flex:1;min-width:220px">管理番号 / HIDリーダー入力<input id={id} type="text" inputmode="text" autocomplete="off" autofocus placeholder="B000001 または 000001(Enter)" /></label>
     <button type="button" class="secondary" id="camBtn">カメラで読み取る</button></div>
     <div id="camWrap" hidden style="margin-top:14px"><div class="cam"><video id="camVideo" playsinline muted></video><div class="frame"></div></div><p class="muted" style="font-size:12px">QRを中央の枠内に収めてください(複数候補がある場合は自動確定しません)。</p></div></div>);
 
 admin.get('/admin/locate', (c) => AL(c, '資料の所在確認', (
-  <Page><span class="eyebrow">LOCATE</span><h1 class="pt">管理コードから資料の所在を確認</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+  <Page><h1 class="pt">管理コードから資料の所在を確認</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
     <ScanBox id="codeIn" />
     <div id="out" class="box sans" hidden></div><div id="msg" class="flash err" hidden role="alert"></div></Page>), ['/scanner.js', '/locate.js']));
 admin.get('/admin/relocate', async (c) => {
   const shelves = (await c.env.DB.prepare('SELECT id,kind,number,tiers FROM shelves WHERE active=1 ORDER BY kind,number').all<any>()).results;
   return AL(c, '所蔵場所の変更', (
-    <Page><span class="eyebrow">RELOCATE</span><h1 class="pt">読み取った資料の所蔵場所変更</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a>　<a href="/admin/shelves" style="text-decoration:underline">棚の追加・編集</a></p>
+    <Page><h1 class="pt">読み取った資料の所蔵場所変更</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a>　<a href="/admin/shelves" style="text-decoration:underline">棚の追加・編集</a></p>
       <ScanBox id="codeIn" />
       <div id="panel" class="box sans" hidden>
         <p id="cur"></p>
-        <div class="row"><label class="f">棚名<select id="shelfSel"><option value="">選択してください</option>{shelves.map((s) => <option value={s.id} data-tiers={s.tiers}>{s.kind}{s.number}</option>)}</select></label>
+        <div class="hrow"><label class="f">棚名<select id="shelfSel"><option value="">選択してください</option>{shelves.map((s) => <option value={s.id} data-tiers={s.tiers}>{s.kind}{s.number}</option>)}</select></label>
           <label class="f">段<select id="tierSel" disabled><option value="">先に棚を選択</option></select></label></div>
         <p id="confirm" class="muted"></p>
-        <div class="row"><button class="primary" id="saveBtn" type="button" disabled>この内容で保存</button><button class="secondary" id="resetBtn" type="button">キャンセル</button></div>
+        <div class="hrow"><button class="primary" id="saveBtn" type="button" disabled>この内容で保存</button><button class="secondary" id="resetBtn" type="button">キャンセル</button></div>
       </div>
       <div id="msg" class="flash" hidden role="status"></div>
       {shelves.length === 0 && <p class="flash err">登録済みの棚がありません。先に<a href="/admin/shelves" style="text-decoration:underline">棚を追加</a>してください。</p>}
@@ -151,7 +178,7 @@ admin.get('/admin/catalog', async (c) => {
   const shelves = (await c.env.DB.prepare('SELECT id,kind,number,tiers FROM shelves WHERE active=1 ORDER BY kind,number').all<any>()).results;
   const csrf = c.get('csrf');
   return AL(c, '書誌・所蔵管理', (
-    <Page><span class="eyebrow">CATALOG ADMIN</span><h1 class="pt">書誌・所蔵管理</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a>　<a href="/admin/import" style="text-decoration:underline">CSV一括登録</a></p>
+    <Page><h1 class="pt">書誌・所蔵管理</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a>　<a href="/admin/import" style="text-decoration:underline">CSV一括登録</a></p>
       <div class="box sans" id="batch"><h2>連続登録(カメラ・バーコードリーダー)</h2>
         <p class="muted" style="font-size:13px;margin-top:0">本の裏表紙のバーコード(978・979から始まる上段)を次々に読み取って一覧に追加し、確認してからまとめて登録します。USBなどのバーコードリーダーは、下の入力欄にカーソルを置いて読み取ってください(読み取るたびに一覧へ追加されます)。</p>
         <div class="scan"><div>
@@ -159,11 +186,11 @@ admin.get('/admin/catalog', async (c) => {
           <div id="isbnCamWrap" class="cam wide" hidden><video id="isbnVideo" playsinline muted></video><div class="frame wide"></div></div>
           <p id="isbnHint" class="muted" role="status" style="font-size:12px;min-height:1.6em"></p>
           <label class="f">手入力・リーダー読み取り<input type="text" id="isbnHid" inputmode="numeric" autocomplete="off" placeholder="ISBNを入力して Enter" /></label>
-          <div class="row" style="margin-top:12px"><label class="f" style="min-width:160px">棚(全冊共通・任意)<select id="bShelf"><option value="">未設定</option>{shelves.map((s) => <option value={s.id}>{s.kind}{s.number}({s.tiers}段)</option>)}</select></label>
+          <div class="hrow" style="margin-top:12px"><label class="f" style="min-width:160px">棚(全冊共通・任意)<select id="bShelf"><option value="">未設定</option>{shelves.map((s) => <option value={s.id}>{s.kind}{s.number}({s.tiers}段)</option>)}</select></label>
             <label class="f" style="width:100px">段<input type="number" id="bTier" min={1} max={99} /></label></div>
         </div><div>
           <table class="t scanlist"><thead><tr><th>ISBN</th><th>状態</th><th></th></tr></thead><tbody id="isbnList"><tr class="empty"><td colspan={3} class="muted">まだ読み取っていません</td></tr></tbody></table>
-          <div class="row" style="margin-top:12px"><button class="primary" type="button" id="isbnGo" disabled>まとめて登録</button><button class="secondary" type="button" id="isbnClear" disabled>一覧を空にする</button><span id="isbnSum" class="muted" style="font-size:13px"></span></div>
+          <div class="hrow" style="margin-top:12px"><button class="primary" type="button" id="isbnGo" disabled>まとめて登録</button><button class="secondary" type="button" id="isbnClear" disabled>一覧を空にする</button><span id="isbnSum" class="muted" style="font-size:13px"></span></div>
         </div></div></div>
       <div class="box sans"><h2>ISBNから所蔵を登録(1冊ずつ)</h2>
         <form method="post" action="/admin/catalog/register" class="stack" style="max-width:none;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));align-items:end"><Csrf token={csrf} />
@@ -174,7 +201,7 @@ admin.get('/admin/catalog', async (c) => {
           <label class="f">書誌が取得できない場合の書名(任意)<input type="text" name="manual_title" /></label>
           <button class="primary" type="submit">登録</button></form>
         <p class="muted" style="font-size:12px">書誌は openBD / 国立国会図書館サーチ / Google Books から取得します。同じISBNの書誌は再利用され、複数冊を別の管理番号で登録できます。</p></div>
-      <form method="get" class="row sans" style="margin:20px 0"><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
+      <form method="get" class="hrow sans" style="margin:20px 0"><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
       <div class="tablewrap"><table class="t"><thead><tr><th>書名</th><th>著者</th><th>ISBN</th><th>所蔵</th><th></th></tr></thead><tbody>
         {rows.map((r) => <tr><td><a href={`/books/${r.id}`}>{r.title}</a></td><td>{r.authors}</td><td>{r.isbn13}</td><td>{r.n}冊</td><td><a class="secondary small" href={`/admin/books/${r.id}`}>所蔵一覧・編集</a></td></tr>)}</tbody></table></div>
       <div class="pager">{page > 1 && <a class="secondary" href={`/admin/catalog?q=${encodeURIComponent(q)}&page=${page - 1}`}>前へ</a>}{rows.length === 30 && <a class="secondary" href={`/admin/catalog?q=${encodeURIComponent(q)}&page=${page + 1}`}>次へ</a>}</div>
@@ -276,7 +303,7 @@ admin.get('/admin/items/:code', async (c) => {
       <table class="t" style="max-width:640px"><tbody>
         <tr><th>ISBN</th><td>{it.isbn13 ?? ''}</td></tr><tr><th>状態</th><td>{statusBadge(it.status)}{it.loan_user_name ? ` 貸出先: ${it.loan_user_name}(返却期限 ${it.due_date})` : ''}</td></tr>
         <tr><th>所蔵場所</th><td class="loc">{it.shelf_name && it.tier ? `${it.shelf_name}・${it.tier}段` : '所蔵場所未登録'}</td></tr></tbody></table>
-      <div class="row sans" style="margin:16px 0">{it.manifestation_id && <a class="secondary" href={`/admin/books/${it.manifestation_id}`}>書誌を開く</a>}<a class="secondary" href="/admin/relocate">所蔵場所を変更</a>
+      <div class="hrow sans" style="margin:16px 0">{it.manifestation_id && <a class="secondary" href={`/admin/books/${it.manifestation_id}`}>書誌を開く</a>}<a class="secondary" href="/admin/relocate">所蔵場所を変更</a>
         {it.status === 'available' && <form method="post" action={`/admin/items/${n}/withdraw`} data-confirm="この資料を除籍します。よろしいですか?"><Csrf token={csrf} /><button class="danger" type="submit">除籍する</button></form>}
         {it.status === 'withdrawn' && <form method="post" action={`/admin/items/${n}/restore`}><Csrf token={csrf} /><button class="secondary" type="submit">除籍を取り消す</button></form>}</div>
       <h2 class="section-title">貸出履歴</h2><div class="tablewrap"><table class="t"><thead><tr><th>貸出日</th><th>利用者</th><th>返却期限</th><th>返却日</th></tr></thead><tbody>{hist.map((h) => <tr><td>{fmtDate(h.loaned_at)}</td><td>{h.display_name}</td><td>{h.due_date}</td><td>{fmtDate(h.returned_at)}</td></tr>)}</tbody></table></div>
@@ -296,11 +323,11 @@ admin.post('/admin/items/:n/restore', async (c) => {
 admin.get('/admin/bookmarks', async (c) => {
   const csrf = c.get('csrf'); const nx = await c.env.DB.prepare("SELECT value FROM settings WHERE key='next_control_number'").first<{ value: string }>();
   return AL(c, '管理しおり', (
-    <Page><span class="eyebrow">BOOKMARKS</span><h1 class="pt">管理しおり</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
-      <div class="box sans"><h2>登録前のしおりを先行発行</h2><form method="post" action="/admin/bookmarks/issue" class="row"><Csrf token={csrf} />
+    <Page><h1 class="pt">管理しおり</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+      <div class="box sans"><h2>登録前のしおりを先行発行</h2><form method="post" action="/admin/bookmarks/issue" class="hrow"><Csrf token={csrf} />
         <label class="f">発行枚数<input type="number" name="count" min={1} max={500} value="20" /></label><button class="primary" type="submit" style="align-self:end">発行して印刷</button></form>
         <p class="muted" style="font-size:12px">次に発行される番号: {formatControl(Number(nx?.value ?? 1))}。管理番号は連番で、原則再利用しません。</p></div>
-      <div class="box sans"><h2>範囲を指定して印刷(再印刷)</h2><form method="get" action="/admin/bookmarks/print" class="row">
+      <div class="box sans"><h2>範囲を指定して印刷(再印刷)</h2><form method="get" action="/admin/bookmarks/print" class="hrow">
         <label class="f">開始番号<input type="text" name="from" placeholder="B000001" required /></label><label class="f">終了番号<input type="text" name="to" placeholder="B000040" required /></label><button class="primary" type="submit" style="align-self:end">印刷プレビュー</button></form>
         <p class="muted" style="font-size:12px">印刷順: 登録済み → 未登録の順、各群は番号昇順。A4(1枚あたり4×4)</p></div>
     </Page>));
@@ -317,7 +344,7 @@ admin.get('/admin/bookmarks/print', async (c) => {
   const rows = (await c.env.DB.prepare('SELECT i.control_number n,m.title FROM items i LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE i.control_number BETWEEN ? AND ? ORDER BY (i.manifestation_id IS NULL), i.control_number').bind(a, b).all<any>()).results;
   const origin = new URL(c.req.url).origin;
   return AL(c, 'しおり印刷', (
-    <Page><div class="row noprint sans" style="margin-bottom:16px"><button class="primary" type="button" data-print>印刷する</button><a class="secondary" href="/admin/bookmarks">戻る</a><span class="muted">{rows.length}枚(登録済み→未登録、各群は番号昇順)。存在しない番号は表示されません。</span></div>
+    <Page><div class="hrow noprint sans" style="margin-bottom:16px"><button class="primary" type="button" data-print>印刷する</button><a class="secondary" href="/admin/bookmarks">戻る</a><span class="muted">{rows.length}枚(登録済み→未登録、各群は番号昇順)。存在しない番号は表示されません。</span></div>
       <div class="bm-sheet">{rows.map((r) => (<div class="bm"><div class="qr" dangerouslySetInnerHTML={{ __html: qrSvg(`${origin}/i/${formatControl(r.n)}`) }} />
         <div class="bc" style="width:92%" dangerouslySetInnerHTML={{ __html: code128Svg(controlDigits(r.n), { height: 40, module: 2 }) }} />
         <div class="no">{formatControl(r.n)}</div>{r.title ? <div class="tt">{r.title.slice(0, 40)}</div> : <><div class="tt">書名:</div><div class="blank"></div></>}</div>))}</div></Page>), ['/app.js']);
@@ -327,7 +354,7 @@ admin.get('/admin/bookmarks/print', async (c) => {
 admin.get('/admin/import', async (c) => {
   const jobs = (await c.env.DB.prepare('SELECT * FROM import_jobs ORDER BY created_at DESC LIMIT 10').all<any>()).results; const csrf = c.get('csrf');
   return AL(c, 'CSV一括登録', (
-    <Page><span class="eyebrow">CSV IMPORT</span><h1 class="pt">CSV一括登録</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+    <Page><h1 class="pt">CSV一括登録</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
       <div class="box sans"><form method="post" action="/admin/import" enctype="multipart/form-data" class="stack"><Csrf token={csrf} />
         <label class="f">CSVファイル(UTF-8。最低必須列: 管理番号, ISBN)<input type="file" name="file" accept=".csv,text/csv" required /></label>
         <p class="muted" style="font-size:12px">1行目は見出し(管理番号,ISBN)。既存の所蔵と管理番号が競合する行は保留され、既存データは変更されません。保留行は新しい番号を自動連番または手入力で割り当てられます。大量件数は分割して処理します。</p>
@@ -377,7 +404,7 @@ admin.get('/admin/import/:id', async (c) => {
         <div id="runMsg" class="muted" role="status"></div></div>
       <div class="tablewrap"><table class="t"><thead><tr><th>行</th><th>管理番号</th><th>ISBN</th><th>状態</th><th>メッセージ</th><th></th></tr></thead><tbody>
         {rows.map((r) => <tr><td>{r.line_no}</td><td>{r.control_number ? formatControl(r.control_number) : ''}</td><td>{r.isbn ?? ''}</td><td>{r.state === 'done' ? <span class="badge">完了</span> : r.state === 'held' ? <span class="badge loan">保留</span> : r.state === 'failed' ? <span class="badge bad">失敗</span> : <span class="badge gray">待機</span>}</td><td>{r.message ?? ''}</td>
-          <td>{r.state === 'held' && <form method="post" action={`/admin/import/${id}/resolve`} class="row"><Csrf token={csrf} /><input type="hidden" name="row" value={r.id} /><input type="text" name="number" placeholder="新しい番号(空欄=自動)" style="width:160px" aria-label="新しい管理番号" /><button class="secondary small" type="submit">番号を変更</button></form>}</td></tr>)}</tbody></table></div>
+          <td>{r.state === 'held' && <form method="post" action={`/admin/import/${id}/resolve`} class="hrow"><Csrf token={csrf} /><input type="hidden" name="row" value={r.id} /><input type="text" name="number" placeholder="新しい番号(空欄=自動)" style="width:160px" aria-label="新しい管理番号" /><button class="secondary small" type="submit">番号を変更</button></form>}</td></tr>)}</tbody></table></div>
     </Page>), ['/import.js']);
 });
 admin.post('/admin/import/:id/resolve', async (c) => {

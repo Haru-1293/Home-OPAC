@@ -4,7 +4,8 @@ import type { AppEnv } from '../env';
 import { Layout, Page, Csrf, statusBadge, clip } from '../views/layout';
 import { enabledProviders, startOidc, finishOidc, resolveLogin, createSession, linkIdentity, AuthError, safeReturn, destroySession, SESSION_TTL_MS, type ProviderId } from '../lib/auth';
 import { sha256Hex, fromB64url } from '../lib/crypto';
-import { getSetting, audit, likeEscape } from '../lib/db';
+import { getSetting, getSettingInt, audit, likeEscape, jstDate } from '../lib/db';
+import { HomeView, NDC_LABELS } from '../views/home';
 import { looksLikeIsbn, normalizeIsbn } from '../lib/isbn';
 import { coverCandidates, fetchCover, isAllowedCoverUrl, PLACEHOLDER_SVG } from '../lib/books';
 import { formatControl, parseControl } from '../lib/control';
@@ -18,10 +19,15 @@ const L = (c: any, title: string, active: any, children: any, scripts?: string[]
   c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active={active} appName={c.env.APP_NAME} scripts={scripts} {...flash(c)}>{children}</Layout>);
 
 // ---------- 検索 ----------
-interface Q { q: string; title: string; author: string; publisher: string; isbn: string; op: 'and' | 'or'; avail: boolean; sort: string; page: number }
+interface Q { ndc: string; q: string; title: string; author: string; publisher: string; isbn: string; op: 'and' | 'or'; avail: boolean; sort: string; page: number }
 export function parseQuery(url: URL): Q {
   const g = (k: string) => (url.searchParams.get(k) || '').trim().slice(0, 200);
-  return { q: g('q'), title: g('title'), author: g('author'), publisher: g('publisher'), isbn: g('isbn'), op: g('op') === 'or' ? 'or' : 'and', avail: g('avail') === '1', sort: g('sort') || 'new', page: Math.max(1, parseInt(g('page') || '1', 10) || 1) };
+  const r: Q = { q: g('q'), title: g('title'), author: g('author'), publisher: g('publisher'), isbn: g('isbn'), ndc: g('ndc').replace(/[^0-9.]/g, ''), op: g('op') === 'or' ? 'or' : 'and', avail: g('avail') === '1', sort: g('sort') || 'new', page: Math.max(1, parseInt(g('page') || '1', 10) || 1) };
+  // トップの検索タブ(f)で項目が指定されたら、キーワードをその項目に割り当てる
+  const f = g('f');
+  if ((f === 'title' || f === 'author' || f === 'isbn') && r.q) { r[f] = r.q; r.q = ''; }
+  if (f === 'ndc' && r.q) { r.ndc = r.q.replace(/[^0-9.]/g, ''); if (r.ndc) r.q = ''; }
+  return r;
 }
 /** 公開OPAC用の検索SQL。所蔵(除籍除く)のある書誌のみ */
 export function buildSearch(q: Q): { where: string; binds: (string | number)[]; order: string } {
@@ -44,6 +50,7 @@ export function buildSearch(q: Q): { where: string; binds: (string | number)[]; 
   if (q.author) groups.push(anyOf(['m.authors'], q.author));
   if (q.publisher) groups.push(anyOf(['m.publisher'], q.publisher));
   if (q.isbn) { const n = normalizeIsbn(q.isbn); if (n) { binds.push(n); groups.push('m.isbn13=?'); } else groups.push(anyOf(['m.isbn13'], q.isbn.replace(/[-\s]/g, ''))); }
+  if (q.ndc) { binds.push(likeEscape(q.ndc) + '%'); conds.push("m.ndc LIKE ? ESCAPE '\\'"); }
   if (groups.length) conds.push('(' + groups.join(q.op === 'or' ? ' OR ' : ' AND ') + ')');
   if (q.avail) conds.push("EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status='available')");
   const order = ({ title: 'COALESCE(m.title_kana,m.title)', author: 'm.authors', pubdate: 'm.pub_date DESC', new: 'm.created_at DESC' } as Record<string, string>)[q.sort] ?? 'm.created_at DESC';
@@ -61,18 +68,19 @@ pub.get('/catalog', async (c) => {
   const rows = (await c.env.DB.prepare(`${SEARCH_SELECT} WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...binds, PAGE_SIZE, (q.page - 1) * PAGE_SIZE).all<any>()).results;
   const qs = (p: number) => { const u = new URL(url); u.searchParams.set('page', String(p)); return '/catalog?' + u.searchParams.toString(); };
   const exportUrl = (() => { const u = new URL(url); u.searchParams.delete('page'); return '/catalog/export.tsv?' + u.searchParams.toString(); })();
-  const hasAdv = q.title || q.author || q.publisher || q.isbn || q.avail || q.op === 'or' || q.sort !== 'new';
+  const hasAdv = q.ndc || q.title || q.author || q.publisher || q.isbn || q.avail || q.op === 'or' || q.sort !== 'new';
   return L(c, '蔵書検索', 'catalog', (
     <Page>
-      <span class="eyebrow">CATALOG</span><h1 class="pt">蔵書検索</h1>
+      <h1 class="pt">蔵書検索</h1>
       <form method="get" action="/catalog" class="sans">
-        <div class="hero-search" style="min-height:60px;background:#fff;border:1px solid #bbc3b8;box-shadow:none"><input name="q" value={q.q} aria-label="蔵書検索" placeholder="書名・著者・ISBN" style="font-size:16px" /><button type="submit" style="font-size:15px">検索する</button></div>
+        <div class="input-group input-group-lg"><input class="form-control" type="search" name="q" value={q.q} aria-label="蔵書検索" placeholder="書名・著者・ISBN" /><button class="btn btn-primary px-4" type="submit">検索</button></div>
         <details open={!!hasAdv} style="margin-top:14px"><summary>詳細検索</summary>
           <div class="adv">
             <label class="f">書名<input type="text" name="title" value={q.title} /></label>
             <label class="f">著者<input type="text" name="author" value={q.author} /></label>
             <label class="f">出版社<input type="text" name="publisher" value={q.publisher} /></label>
             <label class="f">ISBN<input type="text" name="isbn" value={q.isbn} /></label>
+            <label class="f">分類(NDC)<input type="text" name="ndc" value={q.ndc} inputmode="numeric" /></label>
             <label class="f">条件の結合<select name="op"><option value="and" selected={q.op === 'and'}>すべて含む(AND)</option><option value="or" selected={q.op === 'or'}>いずれか含む(OR)</option></select></label>
             <label class="f">並べ替え<select name="sort">{[['new', '新着順'], ['title', '書名順'], ['author', '著者順'], ['pubdate', '出版日(新しい順)']].map(([v, l]) => <option value={v} selected={q.sort === v}>{l}</option>)}</select></label>
             <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="avail" value="1" checked={q.avail} style="width:auto" />貸出可能なものだけ</label>
@@ -195,17 +203,17 @@ pub.get('/login', async (c) => {
   const provs = enabledProviders(c.env); const mode = await getSetting(c.env.DB, 'registration_mode', 'invite');
   return L(c, 'ログイン', '', (
     <Page narrow>
-      <span class="eyebrow">LOGIN</span><h1 class="pt">ログイン</h1>
+      <h1 class="pt">ログイン</h1>
       <p class="sans muted">一般利用者・管理者の入口は共通です。Google または Microsoft のアカウントで認証します(独自パスワードはありません)。</p>
       <form method="get" action="/login" class="stack sans" id="loginForm">
         <input type="hidden" name="return" value={ret} />
         <label class="f">招待コード(初めてご利用の方{mode === 'invite' ? '・必須' : '・お持ちの場合'})<input type="text" name="invite" value={invite} autocomplete="off" /></label>
       </form>
-      <div class="row sans" style="margin-top:18px">
+      <div class="hrow sans" style="margin-top:18px">
         {provs.length === 0 && <p class="flash err">ログイン方法が未設定です(管理者はGOOGLE_CLIENT_ID等のシークレットを設定してください)。</p>}
         {provs.map((p) => <a class="primary" data-provider={p.id} href={`/auth/start/${p.id}?return=${encodeURIComponent(ret)}${invite ? '&invite=' + encodeURIComponent(invite) : ''}`}>{p.label}でログイン</a>)}
       </div>
-      <div class="row sans" style="margin-top:14px"><button type="button" class="secondary" id="pkLogin" data-return={ret} hidden>パスキーでログイン</button><span id="pkMsg" class="muted" role="status"></span></div>
+      <div class="hrow sans" style="margin-top:14px"><button type="button" class="secondary" id="pkLogin" data-return={ret} hidden>パスキーでログイン</button><span id="pkMsg" class="muted" role="status"></span></div>
       <p class="notice">登録方式: {mode === 'invite' ? '招待制(招待コードが必要です)' : mode === 'approval' ? '管理者承認制(登録後、管理者の承認が必要です)' : '公開登録'}</p>
     </Page>), ['/login.js', '/passkey.js']);
 });
@@ -254,52 +262,28 @@ pub.get('/invite/admin', async (c) => {
   const valid = !!inv && inv.status === 'pending' && inv.expires_at > new Date().toISOString().slice(0, 19).replace('T', ' ');
   const provs = enabledProviders(c.env);
   return L(c, '管理者招待', '', (
-    <Page narrow><span class="eyebrow">ADMIN INVITATION</span><h1 class="pt">管理者への招待</h1>
+    <Page narrow><h1 class="pt">管理者への招待</h1>
       {valid ? (<>
         <p class="sans">招待先のメールアドレスに紐づく Google / Microsoft アカウントで認証してください。このページを開いただけでは権限は付与されません。</p>
         <p class="sans muted">招待は1回限り有効です。メールアドレスが検証済みで、招待先と一致する場合のみ管理者になります。</p>
-        <div class="row sans">{provs.map((p) => <a class="primary" href={`/auth/start/${p.id}?admin_token=${encodeURIComponent(token)}`}>{p.label}で認証して承諾</a>)}</div>
+        <div class="hrow sans">{provs.map((p) => <a class="primary" href={`/auth/start/${p.id}?admin_token=${encodeURIComponent(token)}`}>{p.label}で認証して承諾</a>)}</div>
       </>) : <p class="flash err">この招待URLは無効、使用済み、または期限切れです。招待した管理者に再送を依頼してください。</p>}
     </Page>));
 });
 
 // ---------- トップ ----------
 pub.get('/', async (c) => {
-  const user = c.get('user');
-  const news = (await c.env.DB.prepare(`${SEARCH_SELECT} WHERE EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') ORDER BY m.created_at DESC, m.id LIMIT 6`).all<any>()).results;
-  const my = user ? (await c.env.DB.prepare("SELECT (SELECT COUNT(*) FROM loans WHERE user_id=? AND returned_at IS NULL) loans, (SELECT COUNT(*) FROM reservations WHERE user_id=? AND status IN ('waiting','ready')) resv, (SELECT COUNT(*) FROM reservations WHERE user_id=? AND status='ready') ready").bind(user.id, user.id, user.id).first<any>()) : null;
-  const myLoans = user ? (await c.env.DB.prepare(`SELECT i.control_number,m.title,l.due_date FROM loans l JOIN items i ON i.id=l.item_id LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE l.user_id=? AND l.returned_at IS NULL ORDER BY l.due_date LIMIT 5`).bind(user.id).all<any>()).results : [];
-  const T = ({ href, t, s }: { href: string; t: string; s: string }) => <a class="tile" href={href}><strong>{t}</strong><small>{s}</small><span class="arrow">→</span></a>;
-  return L(c, 'ホーム', '', (<>
-    <section class="search-hero"><div class="hero-inner">
-      <p class="hero-label">蔵書を探す</p><h1>本と、もう一度出会う。</h1><p class="hero-copy">書名、著者名、ISBNから。あなたの図書室にある一冊を探せます。</p>
-      <form class="hero-search" method="get" action="/catalog"><input name="q" aria-label="蔵書検索" placeholder="書名・著者・ISBN" required /><button type="submit">検索する</button></form>
-      <div class="hero-links"><a href="/catalog?sort=new">新しく登録した本</a><a href={user ? '/my-library#loans' : '/login'}>貸出・返却</a><a href={user ? '/my-library#wishlist' : '/login'}>気になった本</a></div>
-    </div></section>
-    {user ? (<div class="welcome"><div><span class="eyebrow">MY LIBRARY</span><h2>{user.role === 'admin' ? '図書室の管理と、あなたの読書' : 'おかえりなさい'}</h2>
-      <p>{user.role === 'admin' ? '管理者も通常の利用者と同じように、本を借りたり予約したりできます。' : '貸出・予約状況を確認し、次に読みたい本を探せます。'}</p></div>
-      <span class="role">ログイン中:{user.role === 'admin' ? '管理者' : '一般利用者'}</span></div>)
-      : (<div class="welcome"><div><span class="eyebrow">WELCOME</span><h2>ご利用の方はログインしてください</h2><p>蔵書の検索はログインなしでご利用いただけます。予約・貸出状況の確認にはログインが必要です。</p></div><a class="primary sans" href="/login">ログイン</a></div>)}
-    <div class="wrap">
-      {user && my && (<>
-        <h2 class="section-title">マイライブラリ</h2>
-        <div class="grid">
-          <T href="/my-library#loans" t="貸出中の本" s={`現在 ${my.loans} 冊`} /><T href="/my-library#reservations" t="予約した本" s={`予約 ${my.resv} 件(受取可能 ${my.ready} 件)`} /><T href="/my-library#card" t="貸出カード" s="貸出カードを表示" />
-          <T href="/my-library#wishlist" t="気になった本" s="読みたい本を保存して管理" /><T href="/catalog" t="蔵書検索" s="書名・著者・ISBNで本を探す" /><T href="/my-library#settings" t="利用者設定" s="連携アカウントとセッション" />
-        </div>
-        {user.role === 'admin' && (<><h2 class="section-title">図書室の管理</h2><div class="grid">
-          <T href="/admin/circulation" t="貸出・返却・延長" s="利用者カードと資料を連続読み取り" /><T href="/admin/catalog" t="書誌・所蔵管理" s="ISBN登録・CSV一括登録・除籍" /><T href="/admin/bookmarks" t="管理しおり" s="管理番号の発行・一括印刷" />
-          <T href="/admin/locate" t="資料の所在確認" s="管理コードから棚・段を確認" /><T href="/admin/shelves" t="棚の追加・編集" s="棚種・棚番・段数" /><T href="/admin/invites" t="招待" s="利用者コード・管理者招待" />
-          <T href="/admin/users" t="利用者管理" s="利用者情報と権限の管理" /><T href="/admin/mail" t="メール配信" s="Gmail・Microsoft・SMTPから送信" /><T href="/admin/settings" t="設定" s="貸出期間・登録方式" />
-        </div></>)}
-        <div class="two"><section class="box"><h2>貸出中の資料</h2><ul class="list">{myLoans.length === 0 && <li class="muted">貸出中の資料はありません。</li>}
-          {myLoans.map((l) => <li><span>{l.title}<br /><span class="muted">{formatControl(l.control_number)} / 返却期限:{l.due_date}</span></span><span class={`badge ${l.due_date < new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) ? 'bad' : 'loan'}`}>{l.due_date < new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) ? '期限超過' : '貸出中'}</span></li>)}</ul></section>
-          <section class="box"><h2>お知らせ</h2><ul class="list">{my.ready > 0 && <li>受取可能な予約が {my.ready} 件あります。</li>}<li>返却期限や予約の通知をここに表示します。</li></ul></section></div>
-      </>)}
-      <h2 class="section-title">新着資料</h2>
-      {news.length === 0 ? <p class="sans muted">まだ資料が登録されていません。</p> : news.map((r) => (
-        <div class="result"><a href={`/books/${r.id}`}><img class="cover" src={`/cover/${r.id}`} alt="" loading="lazy" width="84" height="120" /></a>
-          <div><h3><a href={`/books/${r.id}`}>{r.title}</a></h3><div class="meta">{r.authors}{r.publisher ? ` / ${r.publisher}` : ''}</div></div>
-          <div class="sans">{r.avail > 0 ? <span class="badge">貸出可能</span> : <span class="badge loan">貸出中</span>}</div></div>))}
-    </div></>));
+  const user = c.get('user'), db = c.env.DB, today = jstDate();
+  const HELD = "EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn')";
+  const [books, classes, notices, maxLoans, loanDays, maxRenewals] = await Promise.all([
+    db.prepare(`${SEARCH_SELECT} WHERE ${HELD} ORDER BY m.created_at DESC, m.id LIMIT 8`).all<any>(),
+    db.prepare(`SELECT substr(m.ndc,1,1) d, COUNT(*) n FROM manifestations m WHERE ${HELD} GROUP BY d`).all<{ d: string | null; n: number }>(),
+    db.prepare('SELECT tag,body,created_at FROM announcements ORDER BY created_at DESC, rowid DESC LIMIT 3').all<{ tag: string; body: string; created_at: string }>(),
+    getSettingInt(db, 'max_loans', 10), getSettingInt(db, 'loan_days', 14), getSettingInt(db, 'max_renewals', 2),
+  ]);
+  const my = user ? await db.prepare("SELECT (SELECT COUNT(*) FROM loans WHERE user_id=? AND returned_at IS NULL) loans, (SELECT COUNT(*) FROM reservations WHERE user_id=? AND status IN ('waiting','ready')) resv, (SELECT COUNT(*) FROM reservations WHERE user_id=? AND status='ready') ready").bind(user.id, user.id, user.id).first<{ loans: number; resv: number; ready: number }>() : null;
+  const overdue = user ? (await db.prepare(`SELECT i.control_number,m.title,l.due_date FROM loans l JOIN items i ON i.id=l.item_id LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE l.user_id=? AND l.returned_at IS NULL AND l.due_date<? ORDER BY l.due_date LIMIT 5`).bind(user.id, today).all<any>()).results : [];
+  const total = classes.results.reduce((a, r) => a + r.n, 0);
+  const count = (d: number) => classes.results.find((r) => r.d === String(d))?.n ?? 0;
+  return L(c, 'ホーム', 'home', <HomeView d={{ user, news: books.results, my, overdue, notices: notices.results, ndc: NDC_LABELS.map((label, d) => ({ d, label, count: count(d) })), total, maxLoans, loanDays, maxRenewals }} />);
 });
