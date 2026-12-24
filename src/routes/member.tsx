@@ -32,7 +32,7 @@ member.get('/my-library', async (c) => {
   const origin = new URL(c.req.url).origin;
   void origin;
   const pr = ['', '高', '中', '低'];
-  return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js", "/passkey.js"]} ok={c.req.query('m')?.slice(0, 200)} err={c.req.query('e')?.slice(0, 200)}>
+  return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js", "/passkey.js", "/scanner.js", "/wishscan.js"]} ok={c.req.query('m')?.slice(0, 200)} err={c.req.query('e')?.slice(0, 200)}>
     <Page>
       <h1 class="pt">マイライブラリ</h1>
       <h2 class="section-title" id="loans">貸出中の本</h2>
@@ -50,9 +50,16 @@ member.get('/my-library', async (c) => {
         <p class="muted" style="font-size:12px">貸出時にこの画面を提示するか印刷してください。カードには個人情報は含まれません。</p>
         <button class="secondary noprint" type="button" data-print>印刷する</button></div>
       <h2 class="section-title" id="wishlist">気になった本</h2>
-      <form method="post" action="/my-library/wishlist/add" class="stack sans" style="max-width:none;grid-template-columns:2fr 3fr 1fr auto;align-items:end">
+      <div class="wishscan noprint">
+        <button class="secondary" type="button" id="wishCamBtn">バーコードを読み取って追加</button>
+        <div id="wishCamWrap" class="cam wide" hidden><video id="wishVideo" playsinline muted></video><div class="frame wide"></div></div>
+        <p id="wishHint" class="muted" role="status"></p>
+        <ul class="list" id="wishScanned"></ul>
+        <button class="primary" type="button" id="wishReload" hidden>下の一覧に反映する</button>
+      </div>
+      <form method="post" action="/my-library/wishlist/add" class="stack wishform">
         <Csrf token={csrf} />
-        <label class="f">ISBN<input type="text" name="isbn" required placeholder="978-4-..." /></label><label class="f">メモ<input type="text" name="memo" maxlength={200} /></label>
+        <label class="f">ISBN<input type="text" name="isbn" id="wishIsbn" autocomplete="off" required placeholder="978-4-..." /></label><label class="f">メモ<input type="text" name="memo" maxlength={200} /></label>
         <label class="f">優先度<select name="priority"><option value="1">高</option><option value="2" selected>中</option><option value="3">低</option></select></label><button class="primary" type="submit">追加</button></form>
       <p class="notice">未所有の本を保存する個人リストです。登録しても蔵書(所蔵)にはならず、購入リクエストにもなりません。</p>
       {wish.length > 0 && <div class="tablewrap"><table class="t"><tbody>{wish.map((w) => <tr><td><img src={`/cover/${w.mid}`} alt="" width="42" height="60" style="object-fit:cover" loading="lazy" /></td>
@@ -89,16 +96,30 @@ member.post('/my-library/reservations/:id/cancel', async (c) => {
   const u = c.get('user')!; const r = await cancelReservation(c.env.DB, c.req.param('id'), u.id, false);
   return r.ok ? back(c, '/my-library', '予約を取り消しました') : back(c, '/my-library', undefined, r.error);
 });
+/** ISBNから「気になった本」に追加(フォームとカメラ読み取りで共用)。所蔵は作らない */
+async function addWish(db: D1Database, userId: string, raw: string, memo: string, priority: string): Promise<{ ok: true; title: string } | { ok: false; error: string }> {
+  const isbn = normalizeIsbn(raw);
+  if (!isbn) return { ok: false, error: 'ISBNが正しくありません' };
+  let m = await db.prepare('SELECT id,title FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string; title: string }>();
+  if (!m) {
+    const b = await lookupIsbn(isbn);
+    if (!b) return { ok: false, error: '書誌情報を取得できませんでした(ISBNをご確認ください)' };
+    m = { id: await upsertManifestation(db, b), title: b.title };
+  }
+  const pr = Math.min(3, Math.max(1, parseInt(priority, 10) || 2));
+  try { await db.prepare('INSERT INTO wishlist(id,user_id,manifestation_id,memo,priority) VALUES(?,?,?,?,?)').bind(uuid(), userId, m.id, memo.slice(0, 200), pr).run(); }
+  catch { return { ok: false, error: `「${m.title}」は既に登録されています` }; }
+  return { ok: true, title: m.title };
+}
 member.post('/my-library/wishlist/add', async (c) => {
   const u = c.get('user')!, f = await c.req.parseBody();
-  const isbn = normalizeIsbn(String(f.isbn ?? ''));
-  if (!isbn) return back(c, '/my-library', undefined, 'ISBNが正しくありません');
-  let m = await c.env.DB.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string }>();
-  if (!m) { const b = await lookupIsbn(isbn); if (!b) return back(c, '/my-library', undefined, '書誌情報を取得できませんでした(ISBNをご確認ください)'); m = { id: await upsertManifestation(c.env.DB, b) }; }
-  const pr = Math.min(3, Math.max(1, parseInt(String(f.priority ?? '2'), 10) || 2));
-  try { await c.env.DB.prepare('INSERT INTO wishlist(id,user_id,manifestation_id,memo,priority) VALUES(?,?,?,?,?)').bind(uuid(), u.id, m.id, String(f.memo ?? '').slice(0, 200), pr).run(); }
-  catch { return back(c, '/my-library', undefined, '既に登録されています'); }
-  return back(c, '/my-library', '気になった本に追加しました');
+  const r = await addWish(c.env.DB, u.id, String(f.isbn ?? ''), String(f.memo ?? ''), String(f.priority ?? '2'));
+  return r.ok ? back(c, '/my-library', `「${r.title}」を気になった本に追加しました`) : back(c, '/my-library', undefined, r.error);
+});
+member.post('/my-library/wishlist/add-one', async (c) => {
+  const u = c.get('user')!;
+  let f: any; try { f = await c.req.json(); } catch { return c.json({ ok: false, error: '不正なリクエストです' }, 400); }
+  return c.json(await addWish(c.env.DB, u.id, String(f?.isbn ?? ''), '', String(f?.priority ?? '2')));
 });
 member.post('/my-library/wishlist/:id/update', async (c) => {
   const u = c.get('user')!, f = await c.req.parseBody();
