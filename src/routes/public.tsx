@@ -95,7 +95,8 @@ pub.get('/books/:id', async (c) => {
   const m = await c.env.DB.prepare('SELECT * FROM manifestations WHERE id=?').bind(id).first<any>();
   if (!m) return c.html(<Layout title="見つかりません" user={user} csrf={c.get('csrf')}><Page><h1 class="pt">資料が見つかりません</h1></Page></Layout>, 404);
   const items = (await c.env.DB.prepare(`SELECT i.id,i.control_number,i.status,i.tier,i.call_number,s.kind sk,s.number sn,
-      (SELECT due_date FROM loans l WHERE l.item_id=i.id AND l.returned_at IS NULL) due FROM items i LEFT JOIN shelves s ON s.id=i.shelf_id
+      (SELECT due_date FROM loans l WHERE l.item_id=i.id AND l.returned_at IS NULL) due,
+      (SELECT user_id FROM loans l WHERE l.item_id=i.id AND l.returned_at IS NULL) borrower FROM items i LEFT JOIN shelves s ON s.id=i.shelf_id
       WHERE i.manifestation_id=? AND i.status<>'withdrawn' ORDER BY i.control_number`).bind(id).all<any>()).results;
   const rq = await c.env.DB.prepare("SELECT COUNT(*) n FROM reservations WHERE manifestation_id=? AND status IN ('waiting','ready')").bind(id).first<{ n: number }>();
   const mine = user ? await c.env.DB.prepare("SELECT id,status FROM reservations WHERE manifestation_id=? AND user_id=? AND status IN ('waiting','ready')").bind(id, user.id).first<{ id: string; status: string }>() : null;
@@ -120,14 +121,16 @@ pub.get('/books/:id', async (c) => {
           const sn = shelfName(i.sk, i.sn);
           return <tr><td>{formatControl(i.control_number)}{user?.role === 'admin' && <> <a class="muted" href={`/admin/items/${formatControl(i.control_number)}`} style="text-decoration:underline">管理</a></>}</td>
             <td class="loc">{sn && i.tier ? `${sn}・${i.tier}段` : sn ? sn : '所蔵場所未登録'}{i.call_number ? <span class="muted"> / 請求記号 {i.call_number}</span> : null}</td>
-            <td>{statusBadge(i.status)}{sn && i.tier ? <span class="muted">（{i.status === 'available' ? '貸出可能' : '貸出中'}）</span> : null}</td><td>{i.due ?? ''}</td></tr>;
+            <td>{statusBadge(i.status)}{sn && i.tier ? <span class="muted">（{i.status === 'available' ? '貸出可能' : '貸出中'}）</span> : null}
+              {user?.role === 'admin' && i.status === 'available' && <form class="lend" method="post" action={`/admin/items/${i.control_number}/borrow`}><Csrf token={c.get('csrf')} /><button class="primary small" type="submit">借りる</button></form>}
+              {user?.role === 'admin' && i.borrower === user.id && <form class="lend" method="post" action={`/admin/items/${i.control_number}/return`}><span class="muted">あなたが借りています</span> <Csrf token={c.get('csrf')} /><button class="secondary small" type="submit">返却する</button></form>}</td><td>{i.due ?? ''}</td></tr>;
         })}</tbody></table></div>
       <div class="box sans" style="margin-top:18px">
         <strong>予約</strong>　<span class="muted">予約待ち {rq?.n ?? 0}件</span>
         <div style="margin-top:10px">
           {!user ? <a class="primary" href={`/login?return=${encodeURIComponent('/books/' + m.id)}`}>ログインして予約する</a>
             : mine ? <form method="post" action={`/my-library/reservations/${mine.id}/cancel`}><Csrf token={c.get('csrf')} /><span class="badge">{mine.status === 'ready' ? '受取可能です' : '予約中'}</span> <button class="secondary small" type="submit">予約を取り消す</button></form>
-            : availN > 0 ? <span class="muted">貸出可能な所蔵があります。図書室でお借りください。</span>
+            : availN > 0 ? <span class="muted">貸出可能な所蔵があります。{user.role === 'admin' ? '上の「借りる」から借りられます。' : '図書室でお借りください。'}</span>
             : <form method="post" action={`/my-library/reserve/${m.id}`}><Csrf token={c.get('csrf')} /><button class="primary" type="submit">予約する</button></form>}
         </div>
       </div>

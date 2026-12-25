@@ -57,6 +57,24 @@ admin2.post('/admin/api/circulation/commit', async (c) => {
   return c.json({ ok: true, results });
 });
 
+// 書籍の詳細ページから、管理者が自分で借りる・返す
+admin2.post('/admin/items/:n/borrow', async (c) => {
+  const n = Number(c.req.param('n')), u = c.get('user')!;
+  const it = await findItemByControl(c.env.DB, n);
+  const back = it?.manifestation_id ? '/books/' + it.manifestation_id : '/catalog';
+  const r = await loanItem(c.env.DB, n, u.id, u);
+  return r.ok ? go(c, back, `${formatControl(n)} を借りました(返却期限 ${r.due})`) : go(c, back, undefined, r.error);
+});
+admin2.post('/admin/items/:n/return', async (c) => {
+  const n = Number(c.req.param('n')), u = c.get('user')!;
+  const it = await findItemByControl(c.env.DB, n);
+  const back = it?.manifestation_id ? '/books/' + it.manifestation_id : '/catalog';
+  if (it && it.status === 'on_loan' && it.loan_user_id !== u.id) return go(c, back, undefined, 'この資料は他の利用者が借りています');
+  const r = await returnItem(c.env.DB, n, u);
+  if (!r.ok) return go(c, back, undefined, r.error);
+  if (r.readyFor.length) c.executionCtx.waitUntil(notifyReady(c.env, r.readyFor, r.title));
+  return go(c, back, `${formatControl(n)} を返却しました`);
+});
 // ================= 招待 =================
 admin2.get('/admin/invites', async (c) => {
   const csrf = c.get('csrf'), db = c.env.DB, base = baseUrl(c.env, c.req.url);

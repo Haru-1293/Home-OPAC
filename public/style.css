@@ -115,6 +115,8 @@ dialog.dlg::backdrop{background:#10233799}
 .ndcchoices p{grid-column:1/-1}
 .ndcguide .ndcgo{margin-top:12px}
 
+form.lend{margin-top:6px}
+
 /* トップ */
 .card,.list-group-item{--bs-border-color:#d4d9e0}
 .ftabs{display:flex;flex-wrap:wrap;gap:4px 18px;margin-bottom:12px}
