@@ -31,7 +31,7 @@
         if (!n.count) b.className = 'empty';
         return b;
       }));
-      if (!data.children.length) list.replaceChildren(note('これより細かい分類の蔵書はありません。番号を直接入力することもできます。'));
+      if (!data.children.length) list.replaceChildren(note('これより下の分類はありません。'));
     }
     let loaded = false;
     box.addEventListener('toggle', () => { if (box.open && !loaded) { loaded = true; show(input.value); } });

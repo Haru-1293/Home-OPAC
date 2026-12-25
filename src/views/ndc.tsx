@@ -9,7 +9,7 @@ export const NdcTrail = ({ code }: { code: string }) => (
 export const NdcGuide = ({ search }: { search?: boolean }) => (
   <details class="ndcguide" data-ndc-guide>
     <summary>分類を階層から選ぶ</summary>
-    <p class="muted">大きな分野から順に選ぶと、分類欄に番号が入ります。3桁より下は、蔵書にある番号を表示します。</p>
+    <p class="muted">大きな分野から順に選ぶと、分類欄に番号が入ります。小数点以下も順に選べます。分類名は日本図書館協会<a href="https://www.jla.or.jp/committees/bunrui/ndc-data/" target="_blank" rel="noopener">「NDC9版データ」</a>(CC BY)の番号と名称を抜き出したものです。</p>
     <nav class="ndccrumbs" aria-label="選択中の分類"></nav>
     <div class="ndcchoices" aria-live="polite"></div>
     {search && <button type="submit" class="btn btn-primary ndcgo">この分類で検索</button>}
