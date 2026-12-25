@@ -5,7 +5,6 @@ import { jstDate } from '../lib/db';
 import { ADMIN_MENU } from './adminMenu';
 import { Icon } from './icons';
 
-export const NDC_LABELS = ['総記', '哲学', '歴史', '社会科学', '自然科学', '技術', '産業', '芸術', '言語', '文学'];
 export interface HomeData {
   user: SessionUser | null;
   news: { id: string; title: string; authors: string; avail: number }[];

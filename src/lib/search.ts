@@ -1,6 +1,7 @@
 /** 蔵書検索の条件組み立て。部分一致は instr を使う(D1の LIKE はパターンが50バイトまでで、長い語がエラーになる) */
 import { normalizeIsbn, looksLikeIsbn } from './isbn';
 import { likeEscape } from './db';
+import { normalizeNdc } from './ndc';
 
 export const SORTS = [['new', '新着順'], ['pubdate', '出版日が新しい順'], ['pubdate_asc', '出版日が古い順'], ['title', '書名順'], ['author', '著者順']] as const;
 export const FIELDS = [['', 'すべて'], ['title', '書名'], ['author', '著者'], ['publisher', '出版社'], ['isbn', 'ISBN'], ['ndc', '分類']] as const;
@@ -8,7 +9,7 @@ export const FIELDS = [['', 'すべて'], ['title', '書名'], ['author', '著�
 export interface Q { f: string; ndc: string; q: string; title: string; author: string; publisher: string; isbn: string; op: 'and' | 'or'; avail: boolean; sort: string; page: number }
 export function parseQuery(url: URL): Q {
   const g = (k: string) => (url.searchParams.get(k) || '').trim().slice(0, 200);
-  return { f: FIELDS.some(([v]) => v === g('f')) ? g('f') : '', q: g('q'), title: g('title'), author: g('author'), publisher: g('publisher'), isbn: g('isbn'), ndc: g('ndc').replace(/[^0-9.]/g, ''),
+  return { f: FIELDS.some(([v]) => v === g('f')) ? g('f') : '', q: g('q'), title: g('title'), author: g('author'), publisher: g('publisher'), isbn: g('isbn'), ndc: normalizeNdc(g('ndc')),
     op: g('op') === 'or' ? 'or' : 'and', avail: g('avail') === '1', sort: SORTS.some(([v]) => v === g('sort')) ? g('sort') : 'new', page: Math.max(1, parseInt(g('page') || '1', 10) || 1) };
 }
 
@@ -44,7 +45,7 @@ export function buildSearch(q: Q): { where: string; binds: (string | number)[]; 
   else if (q.f === 'author') only((v) => anyOf(['m.authors'], v));
   else if (q.f === 'publisher') only((v) => anyOf(['m.publisher'], v));
   else if (q.f === 'isbn') only(byIsbn);
-  else if (q.f === 'ndc' && keyword.replace(/[^0-9.]/g, '')) { ndc = keyword.replace(/[^0-9.]/g, ''); keyword = ''; }
+  else if (q.f === 'ndc' && normalizeNdc(keyword)) { ndc = normalizeNdc(keyword); keyword = ''; }
   const terms = keyword.split(/[\s　]+/).filter((t) => squash(t)).slice(0, 8);
   if (terms.length) {
     const per = terms.map((t) => {

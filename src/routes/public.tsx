@@ -7,7 +7,9 @@ import { sha256Hex, fromB64url } from '../lib/crypto';
 import { getSetting, getSettingInt, audit, likeEscape, jstDate } from '../lib/db';
 import { parseQuery, buildSearch, splitAuthors, SORTS, FIELDS } from '../lib/search';
 import { PAGE_SIZE, Pager } from '../views/pager';
-import { HomeView, NDC_LABELS } from '../views/home';
+import { HomeView } from '../views/home';
+import { NDC_LABELS, ndcPath, ndcNode, ndcChildren, normalizeNdc } from '../lib/ndc';
+import { NdcGuide, NdcTrail } from '../views/ndc';
 import { normalizeIsbn } from '../lib/isbn';
 import { coverCandidates, fetchCover, isAllowedCoverUrl, PLACEHOLDER_SVG } from '../lib/books';
 import { formatControl, parseControl } from '../lib/control';
@@ -49,12 +51,14 @@ pub.get('/catalog', async (c) => {
             <label class="f">著者<input type="text" name="author" value={q.author} /></label>
             <label class="f">出版社<input type="text" name="publisher" value={q.publisher} /></label>
             <label class="f">ISBN<input type="text" name="isbn" value={q.isbn} /></label>
-            <label class="f">分類(NDC)<input type="text" name="ndc" value={q.ndc} inputmode="numeric" /></label>
+            <label class="f">分類(NDC)<input type="text" name="ndc" value={q.ndc} inputmode="decimal" placeholder="913.6" /></label>
             <label class="f">条件の結合<select name="op"><option value="and" selected={q.op === 'and'}>すべて含む(AND)</option><option value="or" selected={q.op === 'or'}>いずれか含む(OR)</option></select></label>
             <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="avail" value="1" checked={q.avail} style="width:auto" />貸出可能なものだけ</label>
           </div>
+          <NdcGuide search />
         </details>
       </form>
+      {(q.ndc || (q.f === 'ndc' && normalizeNdc(q.q))) ? <p class="meta" style="margin:16px 0 0">分類: <NdcTrail code={q.ndc || q.q} /></p> : null}
       <p class="meta" style="margin-top:20px">{total}件 {total > 0 && <a href={exportUrl} style="text-decoration:underline;margin-left:10px">TSVでエクスポート</a>}</p>
       {total > 1 && (<nav class="sortbar" aria-label="並べ替え">{SORTS.map(([v, l]) => <a href={sortUrl(v)} aria-current={q.sort === v ? 'true' : undefined}>{l}</a>)}</nav>)}
       {rows.length === 0 && <p class="sans muted">該当する資料がありません。</p>}
@@ -67,7 +71,14 @@ pub.get('/catalog', async (c) => {
           <div class="sans" style="text-align:right">{r.avail > 0 ? <span class="badge">貸出可能 {r.avail}/{r.total}</span> : <span class="badge loan">貸出中 0/{r.total}</span>}</div>
         </div>))}
       <Pager page={q.page} total={total} href={qs} />
-    </Page>));
+    </Page>), ['/ndcguide.js']);
+});
+
+/** 分類の階層ガイド用(public/ndcguide.js が読む) */
+pub.get('/catalog/ndc.json', async (c) => {
+  const at = normalizeNdc(c.req.query('at') || '');
+  const held = (await c.env.DB.prepare("SELECT m.ndc FROM manifestations m WHERE m.ndc<>'' AND EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn')").all<{ ndc: string }>()).results.map((r) => r.ndc);
+  return c.json({ path: ndcPath(at), current: at ? ndcNode(at) : null, children: ndcChildren(at, held) });
 });
 
 pub.get('/catalog/export.tsv', async (c) => {
@@ -99,7 +110,7 @@ pub.get('/books/:id', async (c) => {
         <div>
           <h1 class="pt" style="margin-top:0">{m.title}{m.subtitle ? <small class="muted"> — {m.subtitle}</small> : null}</h1>
           <table class="t"><tbody>
-            {row('著者', m.authors ? splitAuthors(m.authors).map((a, i) => <>{i > 0 && '、'}<a href={`/catalog?f=author&q=${encodeURIComponent(a.term)}`}>{a.label}</a></>) : null)}{row('出版社', m.publisher ? <a href={`/catalog?f=publisher&q=${encodeURIComponent(m.publisher)}`}>{m.publisher}</a> : null)}{row('出版日', m.pub_date)}{row('ISBN', m.isbn13)}{row('雑誌JAN', m.jan)}{row('シリーズ', m.series)}{row('分類(NDC)', m.ndc)}{row('件名', m.subjects)}{row('内容', clip(m.description, 400))}
+            {row('著者', m.authors ? splitAuthors(m.authors).map((a, i) => <>{i > 0 && '、'}<a href={`/catalog?f=author&q=${encodeURIComponent(a.term)}`}>{a.label}</a></>) : null)}{row('出版社', m.publisher ? <a href={`/catalog?f=publisher&q=${encodeURIComponent(m.publisher)}`}>{m.publisher}</a> : null)}{row('出版日', m.pub_date)}{row('ISBN', m.isbn13)}{row('雑誌JAN', m.jan)}{row('シリーズ', m.series)}{row('分類(NDC)', m.ndc ? (ndcPath(m.ndc).length ? <NdcTrail code={m.ndc} /> : m.ndc) : null)}{row('件名', m.subjects)}{row('内容', clip(m.description, 400))}
           </tbody></table>
         </div>
       </div>

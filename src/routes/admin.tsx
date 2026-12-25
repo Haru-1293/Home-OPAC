@@ -5,6 +5,7 @@ import { requireAdmin } from '../middleware';
 import { audit, jstDate } from '../lib/db';
 import { Icon } from '../views/icons';
 import { ADMIN_MENU } from '../views/adminMenu';
+import { NdcGuide } from '../views/ndc';
 import { PAGE_SIZE, Pager } from '../views/pager';
 import { formatControl, parseControl, controlDigits } from '../lib/control';
 import { code128Svg } from '../lib/code128';
@@ -298,11 +299,12 @@ admin.get('/admin/books/:id', async (c) => {
         <form method="post" action={`/admin/books/${id}/update`} class="stack"><Csrf token={csrf} />
           <label class="f">書名<input type="text" name="title" value={m.title} required /></label><label class="f">著者<input type="text" name="authors" value={m.authors} /></label>
           <label class="f">出版社<input type="text" name="publisher" value={m.publisher} /></label><label class="f">{m.jan ? '雑誌名(直すと次の号から反映)' : 'シリーズ'}<input type="text" name="series" value={m.series ?? ''} /></label>
-          <label class="f">分類(NDC)<input type="text" name="ndc" value={m.ndc ?? ''} /></label><label class="f">件名<input type="text" name="subjects" value={m.subjects ?? ''} /></label>
+          <label class="f">分類(NDC)<input type="text" name="ndc" value={m.ndc ?? ''} inputmode="decimal" placeholder="913.6" /></label><label class="f">件名<input type="text" name="subjects" value={m.subjects ?? ''} /></label>
+          <NdcGuide />
           <div><button class="primary" type="submit">保存</button></div></form></div></div>
       <h2 class="section-title">所蔵冊子</h2>
       <div class="tablewrap"><table class="t"><thead><tr><th>管理番号</th><th>所在</th><th>状態</th><th></th></tr></thead><tbody>{items.map((i) => <tr><td>{formatControl(i.control_number)}</td><td>{shelfName(i.sk, i.sn) ? `${shelfName(i.sk, i.sn)}・${i.tier}段` : '所蔵場所未登録'}</td><td>{statusBadge(i.status)}</td><td><a class="secondary small" href={`/admin/items/${formatControl(i.control_number)}`}>詳細</a></td></tr>)}</tbody></table></div>
-    </Page>), ['/app.js']);
+    </Page>), ['/app.js', '/ndcguide.js']);
 });
 admin.post('/admin/books/:id/update', async (c) => {
   const f = await c.req.parseBody(), id = c.req.param('id'); const t = String(f.title ?? '').trim(); if (!t) return go(c, '/admin/books/' + id, undefined, '書名は必須です');
