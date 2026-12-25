@@ -5,9 +5,10 @@ import { Layout, Page, Csrf, statusBadge, clip } from '../views/layout';
 import { enabledProviders, startOidc, finishOidc, resolveLogin, createSession, linkIdentity, AuthError, safeReturn, destroySession, SESSION_TTL_MS, type ProviderId } from '../lib/auth';
 import { sha256Hex, fromB64url } from '../lib/crypto';
 import { getSetting, getSettingInt, audit, likeEscape, jstDate } from '../lib/db';
+import { parseQuery, buildSearch, splitAuthors, SORTS, FIELDS } from '../lib/search';
 import { PAGE_SIZE, Pager } from '../views/pager';
 import { HomeView, NDC_LABELS } from '../views/home';
-import { looksLikeIsbn, normalizeIsbn } from '../lib/isbn';
+import { normalizeIsbn } from '../lib/isbn';
 import { coverCandidates, fetchCover, isAllowedCoverUrl, PLACEHOLDER_SVG } from '../lib/books';
 import { formatControl, parseControl } from '../lib/control';
 import { csvEscape } from '../lib/csv';
@@ -19,43 +20,6 @@ const L = (c: any, title: string, active: any, children: any, scripts?: string[]
   c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active={active} appName={c.env.APP_NAME} scripts={scripts} {...flash(c)}>{children}</Layout>);
 
 // ---------- 検索 ----------
-interface Q { ndc: string; q: string; title: string; author: string; publisher: string; isbn: string; op: 'and' | 'or'; avail: boolean; sort: string; page: number }
-export function parseQuery(url: URL): Q {
-  const g = (k: string) => (url.searchParams.get(k) || '').trim().slice(0, 200);
-  const r: Q = { q: g('q'), title: g('title'), author: g('author'), publisher: g('publisher'), isbn: g('isbn'), ndc: g('ndc').replace(/[^0-9.]/g, ''), op: g('op') === 'or' ? 'or' : 'and', avail: g('avail') === '1', sort: g('sort') || 'new', page: Math.max(1, parseInt(g('page') || '1', 10) || 1) };
-  // トップの検索タブ(f)で項目が指定されたら、キーワードをその項目に割り当てる
-  const f = g('f');
-  if ((f === 'title' || f === 'author' || f === 'isbn') && r.q) { r[f] = r.q; r.q = ''; }
-  if (f === 'ndc' && r.q) { r.ndc = r.q.replace(/[^0-9.]/g, ''); if (r.ndc) r.q = ''; }
-  return r;
-}
-/** 公開OPAC用の検索SQL。所蔵(除籍除く)のある書誌のみ */
-export function buildSearch(q: Q): { where: string; binds: (string | number)[]; order: string } {
-  const conds: string[] = ["EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn')"];
-  const binds: (string | number)[] = [];
-  const like = (s: string) => '%' + likeEscape(s) + '%';
-  const anyOf = (cols: string[], v: string) => { for (let i = 0; i < cols.length; i++) binds.push(like(v)); return '(' + cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ') + ')'; };
-  const groups: string[] = [];
-  const terms = q.q.split(/[\s　]+/).filter(Boolean).slice(0, 8);
-  if (terms.length) {
-    const per = terms.map((t) => {
-      const isbn = looksLikeIsbn(t) ? normalizeIsbn(t) : null;
-      const c = anyOf(['m.title', 'm.title_kana', 'm.authors', 'm.publisher', 'm.series', 'm.subjects', 'm.isbn13', 'm.jan'], t);
-      if (isbn) { binds.push(isbn); return `(${c} OR m.isbn13=?)`; }
-      return c;
-    });
-    groups.push('(' + per.join(q.op === 'or' ? ' OR ' : ' AND ') + ')');
-  }
-  if (q.title) groups.push(anyOf(['m.title', 'm.title_kana', 'm.subtitle'], q.title));
-  if (q.author) groups.push(anyOf(['m.authors'], q.author));
-  if (q.publisher) groups.push(anyOf(['m.publisher'], q.publisher));
-  if (q.isbn) { const n = normalizeIsbn(q.isbn); if (n) { binds.push(n); groups.push('m.isbn13=?'); } else groups.push(anyOf(['m.isbn13', 'm.jan'], q.isbn.replace(/[-\s]/g, ''))); }
-  if (q.ndc) { binds.push(likeEscape(q.ndc) + '%'); conds.push("m.ndc LIKE ? ESCAPE '\\'"); }
-  if (groups.length) conds.push('(' + groups.join(q.op === 'or' ? ' OR ' : ' AND ') + ')');
-  if (q.avail) conds.push("EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status='available')");
-  const order = ({ title: 'COALESCE(m.title_kana,m.title)', author: 'm.authors', pubdate: 'm.pub_date DESC', new: 'm.created_at DESC' } as Record<string, string>)[q.sort] ?? 'm.created_at DESC';
-  return { where: conds.join(' AND '), binds, order: order + ', m.id' };
-}
 const SEARCH_SELECT = `SELECT m.id,m.title,m.authors,m.publisher,m.pub_date,m.isbn13,m.series,
   (SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') total,
   (SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status='available') avail FROM manifestations m`;
@@ -68,11 +32,16 @@ pub.get('/catalog', async (c) => {
   const rows = (await c.env.DB.prepare(`${SEARCH_SELECT} WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...binds, PAGE_SIZE, (q.page - 1) * PAGE_SIZE).all<any>()).results;
   const qs = (p: number) => { const u = new URL(url); u.searchParams.set('page', String(p)); return '/catalog?' + u.searchParams.toString(); };
   const exportUrl = (() => { const u = new URL(url); u.searchParams.delete('page'); return '/catalog/export.tsv?' + u.searchParams.toString(); })();
-  const hasAdv = q.ndc || q.title || q.author || q.publisher || q.isbn || q.avail || q.op === 'or' || q.sort !== 'new';
+  const hasAdv = q.ndc || q.title || q.author || q.publisher || q.isbn || q.avail || q.op === 'or';
+  const sortUrl = (v: string) => { const u = new URL(url); u.searchParams.delete('page'); u.searchParams.set('sort', v); return '/catalog?' + u.searchParams.toString(); };
   return L(c, '蔵書検索', 'catalog', (
     <Page>
       <h1 class="pt">蔵書検索</h1>
       <form method="get" action="/catalog" class="sans">
+        <div class="ftabs" role="radiogroup" aria-label="検索する項目">
+          {FIELDS.map(([v, l]) => <label><input type="radio" name="f" value={v} checked={q.f === v} /><span>{l}</span></label>)}
+        </div>
+        <input type="hidden" name="sort" value={q.sort} />
         <div class="input-group input-group-lg"><input class="form-control" type="search" name="q" value={q.q} aria-label="蔵書検索" placeholder="書名・著者・ISBN" /><button class="btn btn-primary px-4" type="submit">検索</button></div>
         <details open={!!hasAdv} style="margin-top:14px"><summary>詳細検索</summary>
           <div class="adv">
@@ -82,12 +51,12 @@ pub.get('/catalog', async (c) => {
             <label class="f">ISBN<input type="text" name="isbn" value={q.isbn} /></label>
             <label class="f">分類(NDC)<input type="text" name="ndc" value={q.ndc} inputmode="numeric" /></label>
             <label class="f">条件の結合<select name="op"><option value="and" selected={q.op === 'and'}>すべて含む(AND)</option><option value="or" selected={q.op === 'or'}>いずれか含む(OR)</option></select></label>
-            <label class="f">並べ替え<select name="sort">{[['new', '新着順'], ['title', '書名順'], ['author', '著者順'], ['pubdate', '出版日(新しい順)']].map(([v, l]) => <option value={v} selected={q.sort === v}>{l}</option>)}</select></label>
             <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="avail" value="1" checked={q.avail} style="width:auto" />貸出可能なものだけ</label>
           </div>
         </details>
       </form>
       <p class="meta" style="margin-top:20px">{total}件 {total > 0 && <a href={exportUrl} style="text-decoration:underline;margin-left:10px">TSVでエクスポート</a>}</p>
+      {total > 1 && (<nav class="sortbar" aria-label="並べ替え">{SORTS.map(([v, l]) => <a href={sortUrl(v)} aria-current={q.sort === v ? 'true' : undefined}>{l}</a>)}</nav>)}
       {rows.length === 0 && <p class="sans muted">該当する資料がありません。</p>}
       {rows.map((r) => (
         <div class="result">
@@ -130,7 +99,7 @@ pub.get('/books/:id', async (c) => {
         <div>
           <h1 class="pt" style="margin-top:0">{m.title}{m.subtitle ? <small class="muted"> — {m.subtitle}</small> : null}</h1>
           <table class="t"><tbody>
-            {row('著者', m.authors)}{row('出版社', m.publisher)}{row('出版日', m.pub_date)}{row('ISBN', m.isbn13)}{row('雑誌JAN', m.jan)}{row('シリーズ', m.series)}{row('分類(NDC)', m.ndc)}{row('件名', m.subjects)}{row('内容', clip(m.description, 400))}
+            {row('著者', m.authors ? splitAuthors(m.authors).map((a, i) => <>{i > 0 && '、'}<a href={`/catalog?f=author&q=${encodeURIComponent(a.term)}`}>{a.label}</a></>) : null)}{row('出版社', m.publisher ? <a href={`/catalog?f=publisher&q=${encodeURIComponent(m.publisher)}`}>{m.publisher}</a> : null)}{row('出版日', m.pub_date)}{row('ISBN', m.isbn13)}{row('雑誌JAN', m.jan)}{row('シリーズ', m.series)}{row('分類(NDC)', m.ndc)}{row('件名', m.subjects)}{row('内容', clip(m.description, 400))}
           </tbody></table>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import type { SessionUser } from '../env';
+import { FIELDS } from '../lib/search';
 import { formatControl } from '../lib/control';
 import { jstDate } from '../lib/db';
 import { ADMIN_MENU } from './adminMenu';
@@ -14,7 +15,6 @@ export interface HomeData {
   ndc: { d: number; label: string; count: number }[];
   total: number; maxLoans: number; loanDays: number; maxRenewals: number;
 }
-const TABS = [['', 'すべて'], ['title', '書名'], ['author', '著者'], ['isbn', 'ISBN'], ['ndc', '分類']];
 
 export function HomeView({ d }: { d: HomeData }) {
   const { user, my } = d, admin = user?.role === 'admin';
@@ -24,7 +24,7 @@ export function HomeView({ d }: { d: HomeData }) {
     <div class="container py-3 py-md-4">
       <form class="card card-body mb-4 search-card" method="get" action="/catalog" role="search">
         <div class="ftabs" role="radiogroup" aria-label="検索する項目">
-          {TABS.map(([v, l], i) => <label><input type="radio" name="f" value={v} checked={i === 0} /><span>{l}</span></label>)}
+          {FIELDS.map(([v, l], i) => <label><input type="radio" name="f" value={v} checked={i === 0} /><span>{l}</span></label>)}
         </div>
         <div class="input-group input-group-lg"><input class="form-control" id="q" type="search" name="q" enterkeyhint="search" aria-label="検索語" placeholder="書名、著者、ISBNなど" required /><button class="btn btn-primary px-4" type="submit">検索</button></div>
         <div class="mt-2 small"><a href="/catalog">詳細検索</a><span class="text-body-secondary ms-3">蔵書 {d.total.toLocaleString('ja-JP')}冊</span></div>

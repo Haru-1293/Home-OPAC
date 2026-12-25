@@ -3,7 +3,7 @@ import { makeDb } from './d1shim';
 import { loanItem, returnItem, renewItem, reserve, cancelReservation, findItemByControl } from '../src/lib/circulation';
 import { registerItem } from '../src/routes/admin';
 import { upsertManifestation, allocateControlNumbers } from '../src/lib/catalog';
-import { buildSearch, parseQuery } from '../src/routes/public';
+import { buildSearch, parseQuery } from '../src/lib/search';
 import type { SessionUser } from '../src/env';
 
 let db: D1Database, raw: any;

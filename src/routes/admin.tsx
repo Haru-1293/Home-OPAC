@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { Layout, Page, Csrf, statusBadge, fmtDate } from '../views/layout';
 import { requireAdmin } from '../middleware';
-import { audit, likeEscape, jstDate } from '../lib/db';
+import { audit, jstDate } from '../lib/db';
 import { Icon } from '../views/icons';
 import { ADMIN_MENU } from '../views/adminMenu';
 import { PAGE_SIZE, Pager } from '../views/pager';
@@ -207,9 +207,10 @@ admin.get('/admin/register', async (c) => {
 // ================= 書籍一覧 =================
 admin.get('/admin/catalog', async (c) => {
   const q = (c.req.query('q') || '').trim().slice(0, 100), page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
-  const like = '%' + likeEscape(q) + '%';
-  const where = q ? "WHERE (m.title LIKE ? ESCAPE '\\' OR m.authors LIKE ? ESCAPE '\\' OR m.isbn13 LIKE ? ESCAPE '\\' OR m.jan LIKE ? ESCAPE '\\')" : '';
-  const binds = q ? [like, like, like, like] : [];
+  // instr を使う(D1の LIKE はパターンが50バイトまで)
+  const cols = ['m.title', 'm.authors', 'm.isbn13', 'm.jan'];
+  const where = q ? 'WHERE (' + cols.map((x) => `instr(lower(COALESCE(${x},'')), lower(?))>0`).join(' OR ') + ')' : '';
+  const binds = q ? cols.map(() => q) : [];
   const total = (await c.env.DB.prepare(`SELECT COUNT(*) n FROM manifestations m ${where}`).bind(...binds).first<{ n: number }>())?.n ?? 0;
   const rows = (await c.env.DB.prepare(`SELECT m.id,m.title,m.authors,COALESCE(m.isbn13,m.jan) isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m ${where} ORDER BY m.created_at DESC, m.id LIMIT ? OFFSET ?`).bind(...binds, PAGE_SIZE, (page - 1) * PAGE_SIZE).all<any>()).results;
   return AL(c, '書籍一覧', (
