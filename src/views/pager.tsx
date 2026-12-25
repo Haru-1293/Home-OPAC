@@ -1,4 +1,4 @@
-export const PAGE_SIZE = 50;
+export const PAGE_SIZE = 20;
 
 export function Pager({ page, total, href }: { page: number; total: number; href: (p: number) => string }) {
   if (total <= PAGE_SIZE) return null;
