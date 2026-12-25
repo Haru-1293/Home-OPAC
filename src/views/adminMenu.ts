@@ -3,8 +3,9 @@ import type { IconName } from './icons';
 /** 管理メニュー(トップ・管理トップ・ナビのプルダウンで共用) */
 export const ADMIN_MENU: { href: string; t: string; s: string; icon: IconName }[] = [
   { href: '/admin/circulation', t: '貸出・返却・延長', s: '利用者カードと資料を連続読み取り', icon: 'scan-barcode' },
-  { href: '/admin/catalog', t: '書誌・所蔵管理', s: 'ISBN登録・除籍', icon: 'library' },
-  { href: '/admin/import', t: 'CSV一括登録', s: '管理番号とISBNから一括登録', icon: 'book-open' },
+  { href: '/admin/register', t: '本の登録', s: 'ISBN・雑誌のバーコードで登録', icon: 'book-open' },
+  { href: '/admin/catalog', t: '書籍一覧', s: '所蔵の確認・編集・除籍', icon: 'library' },
+  { href: '/admin/import', t: 'CSV一括登録', s: '管理番号とISBNから一括登録', icon: 'book-marked' },
   { href: '/admin/bookmarks', t: '管理しおり', s: '管理番号の発行・一括印刷', icon: 'bookmark' },
   { href: '/admin/locate', t: '資料の所在確認', s: '管理コードから棚・段を確認', icon: 'map-pin' },
   { href: '/admin/relocate', t: '所蔵場所の変更', s: '読み取った資料の棚・段を変更', icon: 'search' },

@@ -5,6 +5,7 @@ import { requireAdmin } from '../middleware';
 import { audit, likeEscape, jstDate } from '../lib/db';
 import { Icon } from '../views/icons';
 import { ADMIN_MENU } from '../views/adminMenu';
+import { PAGE_SIZE, Pager } from '../views/pager';
 import { formatControl, parseControl, controlDigits } from '../lib/control';
 import { code128Svg } from '../lib/code128';
 import { qrSvg } from '../lib/qr';
@@ -170,16 +171,12 @@ admin.get('/admin/relocate', async (c) => {
 });
 
 // ================= 書誌・所蔵管理 =================
-admin.get('/admin/catalog', async (c) => {
-  const q = (c.req.query('q') || '').trim().slice(0, 100), page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
-  const like = '%' + likeEscape(q) + '%';
-  const where = q ? "WHERE (m.title LIKE ? ESCAPE '\\' OR m.authors LIKE ? ESCAPE '\\' OR m.isbn13 LIKE ? ESCAPE '\\' OR m.jan LIKE ? ESCAPE '\\')" : '';
-  const binds = q ? [like, like, like, like] : [];
-  const rows = (await c.env.DB.prepare(`SELECT m.id,m.title,m.authors,COALESCE(m.isbn13,m.jan) isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m ${where} ORDER BY m.created_at DESC LIMIT 30 OFFSET ?`).bind(...binds, (page - 1) * 30).all<any>()).results;
+// ================= 本の登録 =================
+admin.get('/admin/register', async (c) => {
   const shelves = (await c.env.DB.prepare('SELECT id,kind,number,tiers FROM shelves WHERE active=1 ORDER BY kind,number').all<any>()).results;
   const csrf = c.get('csrf');
-  return AL(c, '書誌・所蔵管理', (
-    <Page><h1 class="pt">書誌・所蔵管理</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a>　<a href="/admin/import" style="text-decoration:underline">CSV一括登録</a></p>
+  return AL(c, '本の登録', (
+    <Page><h1 class="pt">本の登録</h1><p class="hrow"><a href="/admin">← 管理機能</a><a href="/admin/catalog">書籍一覧</a><a href="/admin/import">CSV一括登録</a></p>
       <div class="box sans" id="batch"><h2>連続登録(カメラ・バーコードリーダー)</h2>
         <p class="muted" style="font-size:13px;margin-top:0">本の裏表紙のバーコード(978・979から始まる上段)や雑誌のバーコード(491から始まる)を次々に読み取って一覧に追加し、確認してからまとめて登録します。USBなどのバーコードリーダーは、下の入力欄にカーソルを置いて読み取ってください(読み取るたびに一覧へ追加されます)。初めての雑誌は、登録時に一覧で雑誌名を一度だけ入力します。</p>
         <div class="scan"><div>
@@ -191,7 +188,9 @@ admin.get('/admin/catalog', async (c) => {
             <label class="f" style="width:100px">段<input type="number" id="bTier" min={1} max={99} /></label></div>
         </div><div>
           <table class="t scanlist"><thead><tr><th>番号</th><th>状態</th><th></th></tr></thead><tbody id="isbnList"><tr class="empty"><td colspan={3} class="muted">まだ読み取っていません</td></tr></tbody></table>
+          <p id="isbnLast" class="muted" role="status"></p>
           <div class="hrow" style="margin-top:12px"><button class="primary" type="button" id="isbnGo" disabled>まとめて登録</button><button class="secondary" type="button" id="isbnClear" disabled>一覧を空にする</button><span id="isbnSum" class="muted" style="font-size:13px"></span></div>
+          <details id="isbnDoneWrap" hidden><summary></summary><ul class="list" id="isbnDone"></ul></details>
         </div></div></div>
       <div class="box sans"><h2>ISBNから所蔵を登録(1冊ずつ)</h2>
         <form method="post" action="/admin/catalog/register" class="stack" style="max-width:none;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));align-items:end"><Csrf token={csrf} />
@@ -202,11 +201,26 @@ admin.get('/admin/catalog', async (c) => {
           <label class="f">書名・雑誌名(取得できない場合や初めての雑誌)<input type="text" name="manual_title" /></label>
           <button class="primary" type="submit">登録</button></form>
         <p class="muted" style="font-size:12px">書誌は openBD / 国立国会図書館サーチ / Google Books から取得します。同じISBNの書誌は再利用され、複数冊を別の管理番号で登録できます。</p></div>
-      <form method="get" class="hrow sans" style="margin:20px 0"><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
-      <div class="tablewrap"><table class="t"><thead><tr><th>書名</th><th>著者</th><th>ISBN / JAN</th><th>所蔵</th><th></th></tr></thead><tbody>
-        {rows.map((r) => <tr><td><a href={`/books/${r.id}`}>{r.title}</a></td><td>{r.authors}</td><td>{r.isbn13}</td><td>{r.n}冊</td><td><a class="secondary small" href={`/admin/books/${r.id}`}>所蔵一覧・編集</a></td></tr>)}</tbody></table></div>
-      <div class="pager">{page > 1 && <a class="secondary" href={`/admin/catalog?q=${encodeURIComponent(q)}&page=${page - 1}`}>前へ</a>}{rows.length === 30 && <a class="secondary" href={`/admin/catalog?q=${encodeURIComponent(q)}&page=${page + 1}`}>次へ</a>}</div>
     </Page>), ['/scanner.js', '/isbnbatch.js']);
+});
+
+// ================= 書籍一覧 =================
+admin.get('/admin/catalog', async (c) => {
+  const q = (c.req.query('q') || '').trim().slice(0, 100), page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
+  const like = '%' + likeEscape(q) + '%';
+  const where = q ? "WHERE (m.title LIKE ? ESCAPE '\\' OR m.authors LIKE ? ESCAPE '\\' OR m.isbn13 LIKE ? ESCAPE '\\' OR m.jan LIKE ? ESCAPE '\\')" : '';
+  const binds = q ? [like, like, like, like] : [];
+  const total = (await c.env.DB.prepare(`SELECT COUNT(*) n FROM manifestations m ${where}`).bind(...binds).first<{ n: number }>())?.n ?? 0;
+  const rows = (await c.env.DB.prepare(`SELECT m.id,m.title,m.authors,COALESCE(m.isbn13,m.jan) isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m ${where} ORDER BY m.created_at DESC, m.id LIMIT ? OFFSET ?`).bind(...binds, PAGE_SIZE, (page - 1) * PAGE_SIZE).all<any>()).results;
+  return AL(c, '書籍一覧', (
+    <Page><h1 class="pt">書籍一覧</h1><p class="hrow"><a href="/admin">← 管理機能</a><a href="/admin/register">本の登録</a></p>
+      <form method="get" class="hrow" style="margin:0 0 12px"><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
+      <p class="meta">{total}件(新着順)</p>
+      <div class="tablewrap"><table class="t"><thead><tr><th>書名</th><th>著者</th><th>ISBN / JAN</th><th>所蔵</th><th></th></tr></thead><tbody>
+        {rows.length === 0 && <tr><td colspan={5} class="muted">該当する本がありません。</td></tr>}
+        {rows.map((r) => <tr><td><a href={`/books/${r.id}`}>{r.title}</a></td><td>{r.authors}</td><td>{r.isbn13}</td><td>{r.n}冊</td><td><a class="secondary small" href={`/admin/books/${r.id}`}>所蔵一覧・編集</a></td></tr>)}</tbody></table></div>
+      <Pager page={page} total={total} href={(p) => `/admin/catalog?q=${encodeURIComponent(q)}&page=${p}`} />
+    </Page>));
 });
 /** 所蔵(冊子)を1件登録。管理番号が先行発行済み(書誌未登録)ならそのしおりに紐付け */
 export async function registerItem(db: D1Database, manifestationId: string, control: number | null, shelfId: string | null, tier: number | null): Promise<{ ok: true; control: number } | { ok: false; error: string }> {
@@ -259,8 +273,8 @@ async function registerByIsbn(db: D1Database, googleKey: string | undefined, f: 
 admin.post('/admin/catalog/register', async (c) => {
   const f = await c.req.parseBody(), db = c.env.DB, u = c.get('user')!;
   const r = await registerByIsbn(db, c.env.GOOGLE_BOOKS_API_KEY, f as any);
-  if (!r.ok) return go(c, '/admin/catalog', undefined, r.error);
-  await audit(db, u, 'item_register', r.mid, { control: r.control }); return go(c, '/admin/catalog', `${formatControl(r.control)} を登録しました`);
+  if (!r.ok) return go(c, '/admin/register', undefined, r.error);
+  await audit(db, u, 'item_register', r.mid, { control: r.control }); return go(c, '/admin/register', `${formatControl(r.control)} を登録しました`);
 });
 /** 連続登録(カメラ/リーダー)から1冊ずつ呼ばれるJSON API。管理番号は自動採番 */
 admin.post('/admin/catalog/register-one', async (c) => {

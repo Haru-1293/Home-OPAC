@@ -5,6 +5,7 @@ import { Layout, Page, Csrf, statusBadge, clip } from '../views/layout';
 import { enabledProviders, startOidc, finishOidc, resolveLogin, createSession, linkIdentity, AuthError, safeReturn, destroySession, SESSION_TTL_MS, type ProviderId } from '../lib/auth';
 import { sha256Hex, fromB64url } from '../lib/crypto';
 import { getSetting, getSettingInt, audit, likeEscape, jstDate } from '../lib/db';
+import { PAGE_SIZE, Pager } from '../views/pager';
 import { HomeView, NDC_LABELS } from '../views/home';
 import { looksLikeIsbn, normalizeIsbn } from '../lib/isbn';
 import { coverCandidates, fetchCover, isAllowedCoverUrl, PLACEHOLDER_SVG } from '../lib/books';
@@ -13,7 +14,6 @@ import { csvEscape } from '../lib/csv';
 import { shelfName } from '../lib/circulation';
 
 export const pub = new Hono<AppEnv>();
-const PAGE_SIZE = 20;
 const flash = (c: any) => ({ ok: c.req.query('m')?.slice(0, 200), err: c.req.query('e')?.slice(0, 200) });
 const L = (c: any, title: string, active: any, children: any, scripts?: string[]) =>
   c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active={active} appName={c.env.APP_NAME} scripts={scripts} {...flash(c)}>{children}</Layout>);
@@ -97,9 +97,7 @@ pub.get('/catalog', async (c) => {
             <div class="meta">{r.isbn13 && <>ISBN {r.isbn13}</>}{r.series ? ` ・ シリーズ: ${r.series}` : ''}</div></div>
           <div class="sans" style="text-align:right">{r.avail > 0 ? <span class="badge">貸出可能 {r.avail}/{r.total}</span> : <span class="badge loan">貸出中 0/{r.total}</span>}</div>
         </div>))}
-      {total > PAGE_SIZE && (<div class="pager">
-        {q.page > 1 && <a class="secondary" href={qs(q.page - 1)}>前へ</a>}<span>{q.page} / {Math.ceil(total / PAGE_SIZE)}</span>
-        {q.page * PAGE_SIZE < total && <a class="secondary" href={qs(q.page + 1)}>次へ</a>}</div>)}
+      <Pager page={q.page} total={total} href={qs} />
     </Page>));
 });
 

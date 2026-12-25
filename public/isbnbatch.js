@@ -5,7 +5,12 @@
   const KEY = 'opac.isbnQueue', csrf = (document.querySelector('meta[name=csrf]') || {}).content || '';
   let rows = []; // {isbn, st:'wait'|'busy'|'ok'|'ng'|'need'(書名・雑誌名の入力待ち), msg, title, draft}
   try { rows = JSON.parse(sessionStorage.getItem(KEY) || '[]').filter((r) => r.st !== 'busy').map((r) => ({ isbn: r.isbn, st: r.st, msg: r.msg || '', title: r.title || '' })); } catch (e) { rows = []; }
-  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(rows)); } catch (e) { /* 保存できなくても動作する */ } };
+  // 登録できた本は表から外し、管理番号の控えとして別の一覧に残す(新しい順)
+  const DONE = 'opac.isbnDone';
+  let done = [];
+  try { done = JSON.parse(sessionStorage.getItem(DONE) || '[]'); } catch (e) { done = []; }
+  rows = rows.filter((r) => r.st !== 'ok');
+  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(rows)); sessionStorage.setItem(DONE, JSON.stringify(done)); } catch (e) { /* 保存できなくても動作する */ } };
   const hint = (t) => { $('isbnHint').textContent = t; };
   let ctx = null;
   function beep() {
@@ -45,19 +50,25 @@
         if (focused === r.isbn) setTimeout(() => inp.focus(), 0);
       }
       const c = document.createElement('td');
-      if (r.st !== 'busy' && r.st !== 'ok') { const x = document.createElement('button'); x.type = 'button'; x.className = 'danger small'; x.textContent = '外す'; x.addEventListener('click', () => { rows.splice(i, 1); save(); render(); }); c.appendChild(x); }
+      if (r.st !== 'busy') { const x = document.createElement('button'); x.type = 'button'; x.className = 'danger small'; x.textContent = '外す'; x.addEventListener('click', () => { rows.splice(i, 1); save(); render(); }); c.appendChild(x); }
       tr.append(a, b, c); list.appendChild(tr);
     });
-    const wait = rows.filter((r) => r.st === 'wait' || r.st === 'ng').length, need = rows.filter((r) => r.st === 'need').length, ok = rows.filter((r) => r.st === 'ok').length, ng = rows.filter((r) => r.st === 'ng').length;
-    $('isbnGo').disabled = !wait || running; $('isbnClear').disabled = !rows.length || running;
-    $('isbnSum').textContent = rows.length ? `${rows.length}冊(登録済み ${ok} / 失敗 ${ng}${need ? ` / 名前の入力待ち ${need}` : ''})` : '';
+    const wait = rows.filter((r) => r.st === 'wait' || r.st === 'ng').length, need = rows.filter((r) => r.st === 'need').length, ng = rows.filter((r) => r.st === 'ng').length;
+    $('isbnGo').disabled = !wait || running; $('isbnClear').disabled = !(rows.length || done.length) || running;
+    $('isbnSum').textContent = rows.length ? `未登録 ${rows.length}冊(失敗 ${ng}${need ? ` / 名前の入力待ち ${need}` : ''})` : '';
+    $('isbnLast').textContent = done.length ? `直前の登録: ${done[0].msg}` : '';
+    $('isbnDoneWrap').hidden = !done.length;
+    $('isbnDoneWrap').querySelector('summary').textContent = `今回登録した本 ${done.length}冊`;
+    $('isbnDone').replaceChildren(...done.map((d) => { const li = document.createElement('li'); li.textContent = d.msg; return li; }));
     save();
   }
   function add(raw, via) {
     const v = toIsbn13(raw);
     if (!v) { hint(`「${String(raw).slice(0, 20)}」は正しいISBNではありません(本は978/979の13桁か10桁、雑誌は491の13桁)`); return false; }
     const ex = rows.find((r) => r.isbn === v);
-    if (ex) { hint(`${fmt(v)} は読み取り済みです` + (ex.st === 'ok' ? '(登録済み。同じ本をもう1冊登録するなら一覧を空にしてから)' : '')); return false; }
+    if (ex) { hint(`${fmt(v)} は読み取り済みです`); return false; }
+    // カメラに写り続けた本の二重登録を防ぐ。2冊目はリーダーか手入力で追加する
+    if (via === 'カメラ' && done.some((d) => d.isbn === v)) { hint(`${fmt(v)} は登録済みです(もう1冊登録する場合は下の入力欄から)`); return false; }
     rows.push({ isbn: v, st: 'wait', msg: '' }); beep(); hint(`${fmt(v)} を追加しました(${via})`); render();
     const last = list.lastElementChild; if (last) { last.classList.add('flash'); setTimeout(() => last.classList.remove('flash'), 700); }
     return true;
@@ -68,7 +79,7 @@
     try {
       const res = await fetch('/admin/catalog/register-one', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify({ isbn: r.isbn, shelf_id: shelf, tier, manual_title: r.title || '' }) });
       const j = await res.json();
-      if (j.ok) { r.st = 'ok'; r.msg = `${j.control} ${j.title}`; } else { r.st = j.need_title ? 'need' : 'ng'; r.msg = j.error || '失敗しました'; }
+      if (j.ok) { done.unshift({ isbn: r.isbn, msg: `${j.control} ${j.title}` }); rows.splice(rows.indexOf(r), 1); } else { r.st = j.need_title ? 'need' : 'ng'; r.msg = j.error || '失敗しました'; }
     } catch (e) { r.st = 'ng'; r.msg = '通信に失敗しました(再度「まとめて登録」で再試行できます)'; }
     render();
   }
@@ -82,7 +93,7 @@
     running = false; render(); hint('登録処理が終わりました。失敗した行は「まとめて登録」で再試行できます。');
   }
   $('isbnGo').addEventListener('click', () => go());
-  $('isbnClear').addEventListener('click', () => { if (!rows.some((r) => r.st !== 'ok') || confirm('未登録の行も含めて一覧を空にします。よろしいですか?')) { rows = []; render(); } });
+  $('isbnClear').addEventListener('click', () => { if (!rows.length || confirm('未登録の行を含めて一覧を空にします。よろしいですか?')) { rows = []; done = []; render(); } });
   // バーコードリーダー(キーボード入力+Enter)と手入力
   const hid = $('isbnHid');
   hid.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = hid.value; hid.value = ''; if (v.trim()) add(v, '入力'); hid.focus(); } });

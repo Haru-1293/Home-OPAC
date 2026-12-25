@@ -18,7 +18,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   const ctx = await browser.newContext({ baseURL: BASE, permissions: ['camera'] });
   await ctx.addCookies([{ name: 'sid', value: sid, url: BASE }]);
   const page = await ctx.newPage(); page.on('pageerror', (e) => console.log('PAGEERR', e.message)); page.on('dialog', (d) => d.accept());
-  await page.goto('/admin/catalog');
+  await page.goto('/admin/register');
   ok(await page.isVisible('#isbnCamBtn'), '連続登録のカメラボタンが表示される');
   // 1) カメラ: 2段バーコード(ISBN + Cコード側)から ISBN だけを拾い、1冊分だけ一覧に入る
   await page.click('#isbnCamBtn');
@@ -34,20 +34,19 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   ok((await page.textContent('#isbnHint')).includes('読み取り済み'), 'ISBN-10入力も13桁に正規化され重複として扱われる');
   await page.fill('#isbnHid', '978-4-10-101001-4'); await page.press('#isbnHid', 'Enter'); // 書誌なし(オフライン)→失敗する想定
   ok((await page.$$('#isbnList tr.wait')).length === 2, '手入力で2件目が追加された');
-  // 3) まとめて登録: 1件目は成功(管理番号が付く)、2件目は書誌が取れず失敗のまま残る
+  // 3) まとめて登録: 成功した行は表から消え、書誌が取れない行は書名の入力欄つきで残る
   await page.click('#isbnGo');
-  await page.waitForFunction(() => !document.getElementById('isbnGo').disabled || document.querySelectorAll('#isbnList tr.busy').length === 0, null, { timeout: 20000 });
-  await page.waitForFunction(() => document.querySelector('#isbnList tr.ok'), null, { timeout: 20000 });
-  const okText = await page.textContent('#isbnList tr.ok td:nth-child(2)');
-  ok(/B\d{6}/.test(okText) && okText.includes('テスト書名'), '登録成功: 管理番号と書名が表示される: ' + okText);
+  await page.waitForSelector('#isbnList tr.need input', { timeout: 30000 });
+  ok((await page.$$('#isbnList tr:not(.need)')).length === 0, '登録済みの本は表に残らない');
+  const last = await page.textContent('#isbnLast');
+  ok(/B\d{6}/.test(last) && last.includes('テスト書名'), '直前の登録に管理番号と書名が出る: ' + last);
   ok(n("SELECT COUNT(*) FROM items WHERE manifestation_id='mtest1'") === 1, 'DBに所蔵が1件');
-  await page.waitForFunction(() => document.querySelector('#isbnList tr.ng'), null, { timeout: 20000 });
-  ok((await page.textContent('#isbnList tr.ng td:nth-child(2)')).includes('書誌'), '書誌が取れない行は失敗として残る');
-  // 4) 再実行しても登録済みの行は二重登録されない
-  await page.click('#isbnGo'); await page.waitForTimeout(1500);
-  ok(n("SELECT COUNT(*) FROM items WHERE manifestation_id='mtest1'") === 1, '再実行でも二重登録されない');
-  // 5) リロード後も一覧が残る
-  await page.reload(); ok((await page.$$('#isbnList tr.ok')).length === 1, 'リロード後も一覧(sessionStorage)が復元される');
+  // 4) 登録直後にカメラに同じ本が映っても再追加しない
+  await page.click('#isbnCamBtn'); await page.waitForTimeout(4000); await page.click('#isbnCamBtn');
+  ok((await page.$$('#isbnList tr')).length === 1, '登録済みの本はカメラで再追加されない');
+  // 5) リロード後も未登録の行と登録した本の控えが残る
+  await page.reload();
+  ok((await page.$$('#isbnList tr')).length === 1 && (await page.$$('#isbnDone li')).length === 1, 'リロード後も復元される');
   // 6) CSRFなしのAPIは拒否
   const r = await page.request.post('/admin/catalog/register-one', { data: { isbn: ISBN } }); ok(r.status() === 403, 'CSRFトークンなしは403');
   // 後始末
