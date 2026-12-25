@@ -5,6 +5,8 @@ export interface Bindings {
   APP_NAME: string;
   /** 暗号化鍵(メール資格情報等)。必須 */
   SECRET_KEY: string;
+  /** Google Books APIキー(任意) */
+  GOOGLE_BOOKS_API_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   MS_CLIENT_ID?: string;

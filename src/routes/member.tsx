@@ -98,14 +98,14 @@ member.post('/my-library/reservations/:id/cancel', async (c) => {
   return r.ok ? back(c, '/my-library', '予約を取り消しました') : back(c, '/my-library', undefined, r.error);
 });
 /** ISBNから「気になった本」に追加(フォームとカメラ読み取りで共用)。所蔵は作らない */
-async function addWish(db: D1Database, userId: string, raw: string, memo: string, priority: string): Promise<{ ok: true; title: string } | { ok: false; error: string }> {
+async function addWish(db: D1Database, googleKey: string | undefined, userId: string, raw: string, memo: string, priority: string): Promise<{ ok: true; title: string } | { ok: false; error: string }> {
   const mag = parseMagazineJan(raw), isbn = mag ? null : normalizeIsbn(raw);
   if (!mag && !isbn) return { ok: false, error: 'ISBNが正しくありません' };
   let m = mag ? await upsertMagazineIssue(db, mag, '') : await db.prepare('SELECT id,title FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string; title: string }>();
   if (mag && !m) return { ok: false, error: 'この雑誌はまだ登録されていません。管理者が一度登録すると読み取れるようになります' };
   if (!m && isbn) {
     const report: string[] = [];
-    const b = await lookupIsbn(isbn, report);
+    const b = await lookupIsbn(isbn, report, googleKey);
     if (!b) return { ok: false, error: `書誌情報を取得できませんでした(${report.join(' / ')})` };
     m = { id: await upsertManifestation(db, b), title: b.title };
   }
@@ -117,13 +117,13 @@ async function addWish(db: D1Database, userId: string, raw: string, memo: string
 }
 member.post('/my-library/wishlist/add', async (c) => {
   const u = c.get('user')!, f = await c.req.parseBody();
-  const r = await addWish(c.env.DB, u.id, String(f.isbn ?? ''), String(f.memo ?? ''), String(f.priority ?? '2'));
+  const r = await addWish(c.env.DB, c.env.GOOGLE_BOOKS_API_KEY, u.id, String(f.isbn ?? ''), String(f.memo ?? ''), String(f.priority ?? '2'));
   return r.ok ? back(c, '/my-library', `「${r.title}」を気になった本に追加しました`) : back(c, '/my-library', undefined, r.error);
 });
 member.post('/my-library/wishlist/add-one', async (c) => {
   const u = c.get('user')!;
   let f: any; try { f = await c.req.json(); } catch { return c.json({ ok: false, error: '不正なリクエストです' }, 400); }
-  return c.json(await addWish(c.env.DB, u.id, String(f?.isbn ?? ''), '', String(f?.priority ?? '2')));
+  return c.json(await addWish(c.env.DB, c.env.GOOGLE_BOOKS_API_KEY, u.id, String(f?.isbn ?? ''), '', String(f?.priority ?? '2')));
 });
 member.post('/my-library/wishlist/:id/update', async (c) => {
   const u = c.get('user')!, f = await c.req.parseBody();

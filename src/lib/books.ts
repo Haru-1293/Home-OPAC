@@ -6,10 +6,10 @@ export interface BiblioData {
 }
 const UA = 'MyLibraryOPAC/1.0 (personal library; contact: owner)';
 /** 取得元ごとの失敗理由を report に残す(画面のエラー表示とWorkersのログで原因を追えるように) */
-async function fetchText(url: string, name: string, report: string[], ms = 8000): Promise<string | null> {
+async function fetchText(url: string, name: string, report: string[], headers: Record<string, string> = {}, ms = 8000): Promise<string | null> {
   try {
     // HTTPキャッシュは使わない(「該当なし」もHTTP 200で返るため)。取得できた書誌はD1に保存され、次回はそれを使う
-    const r = await fetch(url, { headers: { 'user-agent': UA, accept: '*/*' }, signal: AbortSignal.timeout(ms), cache: 'no-store' });
+    const r = await fetch(url, { headers: { 'user-agent': UA, accept: '*/*', ...headers }, signal: AbortSignal.timeout(ms), cache: 'no-store' });
     if (r.ok) return await r.text();
     report.push(`${name}: HTTP ${r.status}`);
   } catch (e) {
@@ -51,8 +51,8 @@ export async function fromNdl(isbn: string, report: string[] = []): Promise<Part
     ndc: tagAll(item, 'dc:subject').find((x) => /^[0-9.]+$/.test(x)), source: '国立国会図書館サーチ' };
 }
 /** Google Books */
-export async function fromGoogle(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
-  const t = await fetchText(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&maxResults=1`, 'Google Books', report);
+export async function fromGoogle(isbn: string, report: string[] = [], apiKey?: string): Promise<Partial<BiblioData> | null> {
+  const t = await fetchText(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&maxResults=1`, 'Google Books', report, apiKey ? { 'x-goog-api-key': apiKey } : {}); // キーはURLに載せない(ログに残さないため)
   if (!t) return null;
   try {
     const v = (JSON.parse(t).items?.[0]?.volumeInfo); if (!v?.title) return null;
@@ -62,9 +62,9 @@ export async function fromGoogle(isbn: string, report: string[] = []): Promise<P
 }
 
 /** 複数取得元を優先順位(openBD > NDL > Google Books)でマージ */
-export async function lookupIsbn(raw: string, report: string[] = []): Promise<BiblioData | null> {
+export async function lookupIsbn(raw: string, report: string[] = [], googleKey?: string): Promise<BiblioData | null> {
   const isbn = normalizeIsbn(raw); if (!isbn) return null;
-  const sources = [['openBD', fromOpenBD], ['国立国会図書館', fromNdl], ['Google Books', fromGoogle]] as const;
+  const sources = [['openBD', fromOpenBD], ['国立国会図書館', fromNdl], ['Google Books', (i: string, r: string[]) => fromGoogle(i, r, googleKey)]] as const;
   const rs = await Promise.all(sources.map(async ([name, from]) => {
     const own: string[] = [];
     const d = await from(isbn, own);

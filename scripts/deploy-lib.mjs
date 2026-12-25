@@ -5,7 +5,7 @@
 /** 通常の変数(平文で wrangler.toml の [vars] に入る。公開されて困らない値のみ) */
 export const VARS = ['APP_NAME', 'PUBLIC_BASE_URL', 'MS_TENANT', 'GOOGLE_CLIENT_ID', 'MS_CLIENT_ID', 'BOOTSTRAP_ADMIN_EMAIL'];
 /** シークレット(--secrets-file で暗号化アップロード。設定ファイルには書かない) */
-export const SECRETS = ['SECRET_KEY', 'GOOGLE_CLIENT_SECRET', 'MS_CLIENT_SECRET'];
+export const SECRETS = ['SECRET_KEY', 'GOOGLE_CLIENT_SECRET', 'MS_CLIENT_SECRET', 'GOOGLE_BOOKS_API_KEY'];
 export const DEFAULT_APP_NAME = '私の図書室';
 
 const BAD = /[\u0000-\u001f\u007f]/;

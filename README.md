@@ -44,6 +44,7 @@ GitHub リポジトリを Workers Builds に接続すると、`main` への push
 | `SECRET_KEY` | Secret | Worker のシークレット | メール資格情報の暗号化鍵(16文字以上のランダム値)。**初回は必須。変更すると保存済みの送信アカウントが復号できなくなります** |
 | `GOOGLE_CLIENT_ID` | 変数 | `[vars]` | Google OIDC(初回の管理者ログインにGoogleかMicrosoftのどちらかは必須) |
 | `GOOGLE_CLIENT_SECRET` | Secret | Worker のシークレット | |
+| `GOOGLE_BOOKS_API_KEY` | Secret(任意) | Worker のシークレット | Google Books APIキー。Google Cloud で Books API を有効にして発行し、制限は「APIの制限: Books API」のみ(ウェブサイトの制限はかけない) |
 | `MS_CLIENT_ID` | 変数 | `[vars]` | Microsoft OIDC |
 | `MS_CLIENT_SECRET` | Secret | Worker のシークレット | |
 | `MS_TENANT` | 変数(任意) | `[vars]` | 既定 `common` |

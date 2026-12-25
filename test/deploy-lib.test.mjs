@@ -9,7 +9,7 @@ describe('ビルド変数の収集', () => {
     const r = collect({ GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsec', SECRET_KEY: 'x'.repeat(32), MS_TENANT: '  ', UNRELATED: 'zzz' });
     expect(r.vars).toEqual({ APP_NAME: '私の図書室', GOOGLE_CLIENT_ID: 'gid' });
     expect(Object.keys(r.secrets).sort()).toEqual(['GOOGLE_CLIENT_SECRET', 'SECRET_KEY']);
-    expect(r.missingSecrets).toEqual(['MS_CLIENT_SECRET']);
+    expect(r.missingSecrets).toEqual(['MS_CLIENT_SECRET', 'GOOGLE_BOOKS_API_KEY']);
   });
   it('シークレットは設定ファイルに現れない', () => {
     const { vars } = collect({ SECRET_KEY: 'topsecret-topsecret-1', GOOGLE_CLIENT_SECRET: 'sss-secret', GOOGLE_CLIENT_ID: 'gid' });

@@ -231,7 +231,7 @@ export async function registerItem(db: D1Database, manifestationId: string, cont
   return { ok: true, control: n };
 }
 /** ISBN(または雑誌のJAN)から書誌を用意して所蔵を1件登録(フォーム登録・連続登録で共用) */
-async function registerByIsbn(db: D1Database, f: { isbn: string; control?: string; shelf_id?: string; tier?: string | number; manual_title?: string }): Promise<{ ok: true; control: number; mid: string; title: string } | { ok: false; error: string; need_title?: boolean }> {
+async function registerByIsbn(db: D1Database, googleKey: string | undefined, f: { isbn: string; control?: string; shelf_id?: string; tier?: string | number; manual_title?: string }): Promise<{ ok: true; control: number; mid: string; title: string } | { ok: false; error: string; need_title?: boolean }> {
   const mag = parseMagazineJan(String(f.isbn ?? ''));
   const isbn = mag ? '' : normalizeIsbn(String(f.isbn ?? '')); if (!mag && !isbn) return { ok: false, error: 'ISBNが正しくありません(10桁/13桁・チェックディジットを検証しています)' };
   const ctlRaw = String(f.control ?? '').trim(); const ctl = ctlRaw ? parseControl(ctlRaw) : null;
@@ -244,7 +244,7 @@ async function registerByIsbn(db: D1Database, f: { isbn: string; control?: strin
   } else if (isbn) mid = (await db.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string }>())?.id ?? null;
   if (!mid && isbn) {
     const report: string[] = [];
-    const b = await lookupIsbn(isbn, report);
+    const b = await lookupIsbn(isbn, report, googleKey);
     if (b) mid = await upsertManifestation(db, b);
     else if (String(f.manual_title ?? '').trim()) mid = await upsertManifestation(db, { isbn13: isbn, title: String(f.manual_title).trim().slice(0, 200), authors: '', publisher: '', source: '手入力' });
     else return { ok: false, need_title: true, error: `書誌を取得できませんでした(${report.join(' / ')})。書名を手入力して登録できます` };
@@ -258,14 +258,14 @@ async function registerByIsbn(db: D1Database, f: { isbn: string; control?: strin
 }
 admin.post('/admin/catalog/register', async (c) => {
   const f = await c.req.parseBody(), db = c.env.DB, u = c.get('user')!;
-  const r = await registerByIsbn(db, f as any);
+  const r = await registerByIsbn(db, c.env.GOOGLE_BOOKS_API_KEY, f as any);
   if (!r.ok) return go(c, '/admin/catalog', undefined, r.error);
   await audit(db, u, 'item_register', r.mid, { control: r.control }); return go(c, '/admin/catalog', `${formatControl(r.control)} を登録しました`);
 });
 /** 連続登録(カメラ/リーダー)から1冊ずつ呼ばれるJSON API。管理番号は自動採番 */
 admin.post('/admin/catalog/register-one', async (c) => {
   const u = c.get('user')!; let f: any; try { f = await c.req.json(); } catch { return c.json({ ok: false, error: '不正なリクエストです' }, 400); }
-  const r = await registerByIsbn(c.env.DB, { isbn: String(f.isbn ?? ''), shelf_id: String(f.shelf_id ?? ''), tier: f.tier ? String(f.tier) : '', manual_title: String(f.manual_title ?? '') });
+  const r = await registerByIsbn(c.env.DB, c.env.GOOGLE_BOOKS_API_KEY, { isbn: String(f.isbn ?? ''), shelf_id: String(f.shelf_id ?? ''), tier: f.tier ? String(f.tier) : '', manual_title: String(f.manual_title ?? '') });
   if (!r.ok) return c.json(r, 200);
   await audit(c.env.DB, u, 'item_register', r.mid, { control: r.control, via: 'batch' });
   return c.json({ ok: true, control: formatControl(r.control), title: r.title });
@@ -438,7 +438,7 @@ admin.post('/admin/api/import/:id/step', async (c) => {
   for (const r of rows) {
     try {
       let mid = (await db.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(r.isbn).first<{ id: string }>())?.id ?? null;
-      if (!mid) { const b = await lookupIsbn(r.isbn); if (!b) { await db.prepare("UPDATE import_rows SET state='failed', message=? WHERE id=?").bind('書誌を取得できませんでした(後で書誌・所蔵管理から手入力登録できます)', r.id).run(); await db.prepare('UPDATE import_jobs SET failed=failed+1 WHERE id=?').bind(id).run(); continue; } mid = await upsertManifestation(db, b); }
+      if (!mid) { const b = await lookupIsbn(r.isbn, [], c.env.GOOGLE_BOOKS_API_KEY); if (!b) { await db.prepare("UPDATE import_rows SET state='failed', message=? WHERE id=?").bind('書誌を取得できませんでした(後で書誌・所蔵管理から手入力登録できます)', r.id).run(); await db.prepare('UPDATE import_jobs SET failed=failed+1 WHERE id=?').bind(id).run(); continue; } mid = await upsertManifestation(db, b); }
       const res = await registerItem(db, mid, r.control_number, null, null);
       if (res.ok) { await db.prepare("UPDATE import_rows SET state='done', message=NULL WHERE id=?").bind(r.id).run(); await db.prepare('UPDATE import_jobs SET done=done+1 WHERE id=?').bind(id).run(); }
       else { await db.prepare("UPDATE import_rows SET state='held', message=? WHERE id=?").bind(res.error, r.id).run(); await db.prepare('UPDATE import_jobs SET held=held+1 WHERE id=?').bind(id).run(); }
