@@ -117,6 +117,32 @@ dialog.dlg::backdrop{background:#10233799}
 
 form.lend{margin-top:6px}
 
+.searchscan{margin-top:10px}
+.searchscan p{font-size:12px;margin:6px 0 0}
+.searchscan p:empty{display:none}
+.cam .frame.item{left:5%;top:10%;width:90%;height:80%}
+.scanned{display:flex;gap:14px;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px}
+.scanned .cover{width:72px;height:104px;object-fit:cover;flex:none}
+.scanned>div{min-width:0;flex:1}
+.scanned .where{font-size:22px;font-weight:700;color:var(--accent);margin:0}
+.scanned h2{font-size:16px;margin:4px 0 8px}
+.scanned dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:13px;margin:0 0 10px}
+.scanned dt{color:var(--muted);font-weight:400}.scanned dd{margin:0;overflow-wrap:anywhere}
+.scanned .flash{margin:0;flex:1}
+.locform{margin-top:6px}
+.locform summary{font-size:13px;color:var(--accent);cursor:pointer}
+.locform form{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.locform select{max-width:220px}
+.err-text{color:#b02a37;font-size:13px}
+@media(max-width:600px){
+  .holdings,.holdings tbody,.holdings tr,.holdings td{display:block;width:auto}
+  .holdings thead{display:none}
+  .holdings td{border:0;padding:4px 12px}
+  .holdings tr{border-bottom:1px solid var(--line);padding:6px 0}
+  .holdings td:nth-child(4):not(:empty)::before{content:"返却予定 ";color:var(--muted)}
+  .holdings td:empty{display:none}
+}
+
 /* トップ */
 .card,.list-group-item{--bs-border-color:#d4d9e0}
 .ftabs{display:flex;flex-wrap:wrap;gap:4px 18px;margin-bottom:12px}

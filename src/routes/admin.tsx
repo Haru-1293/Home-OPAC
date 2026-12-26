@@ -15,6 +15,8 @@ import { normalizeIsbn } from '../lib/isbn';
 import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
 import { upsertManifestation, allocateControlNumbers } from '../lib/catalog';
+import { activeShelves, setLocation } from '../lib/location';
+import { LocationSelect, LocationForm } from '../views/location';
 import { findItemByControl, shelfName } from '../lib/circulation';
 import { parseCsv } from '../lib/csv';
 
@@ -128,47 +130,52 @@ admin.get('/admin/api/item', async (c) => {
   if (!n) return c.json({ ok: false, error: '管理番号の形式が正しくありません' }, 400);
   const it = await findItemByControl(c.env.DB, n);
   if (!it) return c.json({ ok: false, error: `${formatControl(n)} は登録されていません` }, 404);
-  const shelfRow = it.id ? await c.env.DB.prepare('SELECT shelf_id FROM items WHERE id=?').bind(it.id).first<{ shelf_id: string | null }>() : null;
-  return c.json({ ok: true, item: { ...it, control: formatControl(it.control_number), shelf_id: shelfRow?.shelf_id ?? null } });
+  const book = await c.env.DB.prepare(`SELECT i.call_number,m.id mid,m.authors,m.publisher,m.pub_date,m.ndc,m.series
+    FROM items i LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE i.control_number=?`).bind(n).first<any>();
+  return c.json({ ok: true, item: { ...it, ...book, control: formatControl(it.control_number) } });
 });
 admin.post('/admin/api/relocate', async (c) => {
-  const b = await c.req.json<{ control: string; shelf_id: string; tier: number }>().catch(() => null);
-  if (!b) return c.json({ ok: false, error: '不正な要求です' }, 400);
-  const n = parseControl(String(b.control ?? '')); if (!n) return c.json({ ok: false, error: '管理番号が不正です' }, 400);
-  const it = await c.env.DB.prepare('SELECT id,status FROM items WHERE control_number=?').bind(n).first<{ id: string; status: string }>();
-  if (!it) return c.json({ ok: false, error: '資料が存在しません' }, 404);
-  const sh = await c.env.DB.prepare('SELECT id,tiers,active,kind,number FROM shelves WHERE id=?').bind(b.shelf_id).first<{ id: string; tiers: number; active: number; kind: string; number: string }>();
-  if (!sh || !sh.active) return c.json({ ok: false, error: '棚が存在しないか無効です' }, 400);
-  const tier = Number(b.tier); if (!Number.isInteger(tier) || tier < 1 || tier > sh.tiers) return c.json({ ok: false, error: `段は1〜${sh.tiers}の範囲で選択してください` }, 400);
-  await c.env.DB.prepare('UPDATE items SET shelf_id=?, tier=? WHERE id=?').bind(sh.id, tier, it.id).run();
-  await audit(c.env.DB, c.get('user'), 'relocate', it.id, { shelf: sh.id, tier });
-  return c.json({ ok: true, message: `${formatControl(n)} を ${sh.kind}${sh.number}・${tier}段 へ変更しました` });
+  const b = await c.req.json<{ controls: string[]; location: string }>().catch(() => null);
+  if (!b || !Array.isArray(b.controls) || !b.controls.length || b.controls.length > 100) return c.json({ ok: false, error: '対象が不正です(一度に100冊まで)' }, 400);
+  const nums = [...new Set(b.controls.map((x) => parseControl(String(x))).filter((x): x is number => !!x))];
+  const r = await setLocation(c.env.DB, nums, String(b.location ?? ''), c.get('user')!);
+  return c.json(r, r.ok ? 200 : 400);
+});
+admin.post('/admin/items/:n/location', async (c) => {
+  const n = Number(c.req.param('n')), f = await c.req.parseBody();
+  const it = await findItemByControl(c.env.DB, n);
+  const back = f.from === 'book' && it?.manifestation_id ? '/books/' + it.manifestation_id : '/admin/items/' + formatControl(n);
+  const r = await setLocation(c.env.DB, [n], String(f.location ?? ''), c.get('user')!);
+  if (!r.ok) return go(c, back, undefined, r.error);
+  const one = r.results[0]!;
+  return one.ok ? go(c, back, `${one.control} の所蔵場所を「${r.label}」にしました`) : go(c, back, undefined, `${one.control}: ${one.error}`);
 });
 
-const ScanBox = ({ id }: { id: string }) => (
-  <div class="box sans"><div class="hrow"><label class="f" style="flex:1;min-width:220px">管理番号 / HIDリーダー入力<input id={id} type="text" inputmode="text" autocomplete="off" autofocus placeholder="B000001 または 000001(Enter)" /></label>
-    <button type="button" class="secondary" id="camBtn">カメラで読み取る</button></div>
-    <div id="camWrap" hidden style="margin-top:14px"><div class="cam"><video id="camVideo" playsinline muted></video><div class="frame"></div></div><p class="muted" style="font-size:12px">QRを中央の枠内に収めてください(複数候補がある場合は自動確定しません)。</p></div></div>);
+/** 管理番号の連続読み取り欄。カメラはページを開くと起動する(public/itemscan.js) */
+const ScanBox = () => (
+  <div class="box sans">
+    <div id="camWrap" class="cam wide" hidden><video id="camVideo" playsinline muted></video><div class="frame item"></div></div>
+    <p id="scanHint" class="muted" role="status" style="font-size:13px;margin:8px 0">カメラを起動しています…</p>
+    <div class="hrow"><label class="f" style="flex:1;min-width:220px">管理番号(手入力・バーコードリーダー)<input id="codeIn" type="text" autocomplete="off" placeholder="B000001 または 000001(Enter)" /></label>
+      <button type="button" class="secondary" id="camBtn" style="align-self:end">カメラを停止</button></div></div>);
 
-admin.get('/admin/locate', (c) => AL(c, '資料の所在確認', (
-  <Page><h1 class="pt">管理コードから資料の所在を確認</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
-    <ScanBox id="codeIn" />
-    <div id="out" class="box sans" hidden></div><div id="msg" class="flash err" hidden role="alert"></div></Page>), ['/scanner.js', '/locate.js']));
+admin.get('/admin/locate', (c) => AL(c, '所在と書誌の確認', (
+  <Page><h1 class="pt">本のバーコードで所在と書誌を確認</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+    <ScanBox />
+    <p class="muted" style="font-size:13px">しおりのバーコードかQRコードを続けて読み取ると、1冊ずつ下に追加されます(新しい順)。</p>
+    <div id="out" aria-live="polite"></div></Page>), ['/scanner.js', '/itemscan.js', '/locate.js']));
 admin.get('/admin/relocate', async (c) => {
-  const shelves = (await c.env.DB.prepare('SELECT id,kind,number,tiers FROM shelves WHERE active=1 ORDER BY kind,number').all<any>()).results;
-  return AL(c, '所蔵場所の変更', (
-    <Page><h1 class="pt">読み取った資料の所蔵場所変更</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a>　<a href="/admin/shelves" style="text-decoration:underline">棚の追加・編集</a></p>
-      <ScanBox id="codeIn" />
-      <div id="panel" class="box sans" hidden>
-        <p id="cur"></p>
-        <div class="hrow"><label class="f">棚名<select id="shelfSel"><option value="">選択してください</option>{shelves.map((s) => <option value={s.id} data-tiers={s.tiers}>{s.kind}{s.number}</option>)}</select></label>
-          <label class="f">段<select id="tierSel" disabled><option value="">先に棚を選択</option></select></label></div>
-        <p id="confirm" class="muted"></p>
-        <div class="hrow"><button class="primary" id="saveBtn" type="button" disabled>この内容で保存</button><button class="secondary" id="resetBtn" type="button">キャンセル</button></div>
+  const shelves = await activeShelves(c.env.DB);
+  return AL(c, 'まとめて所蔵場所を変更', (
+    <Page><h1 class="pt">まとめて所蔵場所を変更</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a>　<a href="/admin/shelves" style="text-decoration:underline">棚の追加・編集</a></p>
+      <ScanBox />
+      <div class="box sans">
+        <table class="t"><thead><tr><th>管理番号</th><th>書名と現在の場所</th><th></th></tr></thead><tbody id="moveList"></tbody></table>
+        <div class="hrow" style="margin-top:14px"><label class="f" style="flex:1;min-width:200px">移動先<LocationSelect shelves={shelves} id="dest" /></label>
+          <button class="primary" type="button" id="moveBtn" disabled style="align-self:end">まとめて変更</button><button class="secondary" type="button" id="clearBtn" disabled style="align-self:end">一覧を空にする</button></div>
       </div>
       <div id="msg" class="flash" hidden role="status"></div>
-      {shelves.length === 0 && <p class="flash err">登録済みの棚がありません。先に<a href="/admin/shelves" style="text-decoration:underline">棚を追加</a>してください。</p>}
-    </Page>), ['/scanner.js', '/relocate.js']);
+    </Page>), ['/scanner.js', '/itemscan.js', '/relocate.js']);
 });
 
 // ================= 書誌・所蔵管理 =================
@@ -326,15 +333,16 @@ admin.get('/admin/items/:code', async (c) => {
   const it = await findItemByControl(c.env.DB, n);
   if (!it) return AL(c, '資料が見つかりません', <Page><h1 class="pt">{formatControl(n)} は登録されていません</h1><p class="sans"><a href="/admin/locate" style="text-decoration:underline">所在確認に戻る</a></p></Page>);
   const hist = (await c.env.DB.prepare('SELECT l.loaned_at,l.returned_at,l.due_date,u.display_name FROM loans l JOIN users u ON u.id=l.user_id WHERE l.item_id=? ORDER BY l.loaned_at DESC LIMIT 20').bind(it.id).all<any>()).results;
-  const csrf = c.get('csrf');
+  const csrf = c.get('csrf'), shelves = await activeShelves(c.env.DB);
   return AL(c, formatControl(n), (
     <Page><p class="sans"><a href="/admin/locate" style="text-decoration:underline">← 所在確認</a></p><h1 class="pt">{formatControl(n)}　{it.title ?? '(書誌未登録)'}</h1>
       <table class="t" style="max-width:640px"><tbody>
         <tr><th>ISBN</th><td>{it.isbn13 ?? ''}</td></tr><tr><th>状態</th><td>{statusBadge(it.status)}{it.loan_user_name ? ` 貸出先: ${it.loan_user_name}(返却期限 ${it.due_date})` : ''}</td></tr>
         <tr><th>所蔵場所</th><td class="loc">{it.shelf_name && it.tier ? `${it.shelf_name}・${it.tier}段` : '所蔵場所未登録'}</td></tr></tbody></table>
-      <div class="hrow sans" style="margin:16px 0">{it.manifestation_id && <a class="secondary" href={`/admin/books/${it.manifestation_id}`}>書誌を開く</a>}<a class="secondary" href="/admin/relocate">所蔵場所を変更</a>
+      <div class="hrow sans" style="margin:16px 0">{it.manifestation_id && <a class="secondary" href={`/admin/books/${it.manifestation_id}`}>書誌を開く</a>}<a class="secondary" href="/admin/relocate">まとめて場所を変更</a>
         {it.status === 'available' && <form method="post" action={`/admin/items/${n}/withdraw`} data-confirm="この資料を除籍します。よろしいですか?"><Csrf token={csrf} /><button class="danger" type="submit">除籍する</button></form>}
         {it.status === 'withdrawn' && <form method="post" action={`/admin/items/${n}/restore`}><Csrf token={csrf} /><button class="secondary" type="submit">除籍を取り消す</button></form>}</div>
+      {it.status !== 'withdrawn' && <LocationForm control={n} shelves={shelves} csrf={csrf} from="item" />}
       <h2 class="section-title">貸出履歴</h2><div class="tablewrap"><table class="t"><thead><tr><th>貸出日</th><th>利用者</th><th>返却期限</th><th>返却日</th></tr></thead><tbody>{hist.map((h) => <tr><td>{fmtDate(h.loaned_at)}</td><td>{h.display_name}</td><td>{h.due_date}</td><td>{fmtDate(h.returned_at)}</td></tr>)}</tbody></table></div>
     </Page>), ['/app.js']);
 });

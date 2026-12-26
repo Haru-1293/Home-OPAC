@@ -9,6 +9,9 @@ import { parseQuery, buildSearch, splitAuthors, SORTS, FIELDS } from '../lib/sea
 import { PAGE_SIZE, Pager } from '../views/pager';
 import { HomeView } from '../views/home';
 import { NDC_LABELS, ndcPath, ndcNode, ndcChildren, normalizeNdc } from '../lib/ndc';
+import { activeShelves } from '../lib/location';
+import { LocationForm } from '../views/location';
+import { SearchScan } from '../views/searchScan';
 import { NdcGuide, NdcTrail } from '../views/ndc';
 import { normalizeIsbn } from '../lib/isbn';
 import { coverCandidates, fetchCover, isAllowedCoverUrl, PLACEHOLDER_SVG } from '../lib/books';
@@ -34,7 +37,7 @@ pub.get('/catalog', async (c) => {
   const rows = (await c.env.DB.prepare(`${SEARCH_SELECT} WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...binds, PAGE_SIZE, (q.page - 1) * PAGE_SIZE).all<any>()).results;
   const qs = (p: number) => { const u = new URL(url); u.searchParams.set('page', String(p)); return '/catalog?' + u.searchParams.toString(); };
   const exportUrl = (() => { const u = new URL(url); u.searchParams.delete('page'); return '/catalog/export.tsv?' + u.searchParams.toString(); })();
-  const hasAdv = q.ndc || q.title || q.author || q.publisher || q.isbn || q.avail || q.op === 'or';
+  const hasAdv = q.ndc || q.title || q.author || q.publisher || q.isbn || q.avail || q.op === 'or' || url.searchParams.get('adv') === '1';
   const sortUrl = (v: string) => { const u = new URL(url); u.searchParams.delete('page'); u.searchParams.set('sort', v); return '/catalog?' + u.searchParams.toString(); };
   return L(c, '蔵書検索', 'catalog', (
     <Page>
@@ -45,6 +48,7 @@ pub.get('/catalog', async (c) => {
         </div>
         <input type="hidden" name="sort" value={q.sort} />
         <div class="input-group input-group-lg"><input class="form-control" type="search" name="q" value={q.q} aria-label="蔵書検索" placeholder="書名・著者・ISBN" /><button class="btn btn-primary px-4" type="submit">検索</button></div>
+        <SearchScan />
         <details open={!!hasAdv} style="margin-top:14px"><summary>詳細検索</summary>
           <div class="adv">
             <label class="f">書名<input type="text" name="title" value={q.title} /></label>
@@ -71,7 +75,7 @@ pub.get('/catalog', async (c) => {
           <div class="sans" style="text-align:right">{r.avail > 0 ? <span class="badge">貸出可能 {r.avail}/{r.total}</span> : <span class="badge loan">貸出中 0/{r.total}</span>}</div>
         </div>))}
       <Pager page={q.page} total={total} href={qs} />
-    </Page>), ['/ndcguide.js']);
+    </Page>), ['/ndcguide.js', '/scanner.js', '/searchscan.js']);
 });
 
 /** 分類の階層ガイド用(public/ndcguide.js が読む) */
@@ -100,6 +104,7 @@ pub.get('/books/:id', async (c) => {
       WHERE i.manifestation_id=? AND i.status<>'withdrawn' ORDER BY i.control_number`).bind(id).all<any>()).results;
   const rq = await c.env.DB.prepare("SELECT COUNT(*) n FROM reservations WHERE manifestation_id=? AND status IN ('waiting','ready')").bind(id).first<{ n: number }>();
   const mine = user ? await c.env.DB.prepare("SELECT id,status FROM reservations WHERE manifestation_id=? AND user_id=? AND status IN ('waiting','ready')").bind(id, user.id).first<{ id: string; status: string }>() : null;
+  const shelves = user?.role === 'admin' ? await activeShelves(c.env.DB) : [];
   const availN = items.filter((i) => i.status === 'available').length;
   const row = (k: string, v: any) => v ? <tr><th scope="row">{k}</th><td>{v}</td></tr> : null;
   if (items.length === 0) return c.html(<Layout title="見つかりません" user={user} csrf={c.get('csrf')}><Page><h1 class="pt">この資料は所蔵されていません</h1></Page></Layout>, 404);
@@ -116,11 +121,12 @@ pub.get('/books/:id', async (c) => {
         </div>
       </div>
       <h2 class="section-title">所蔵と所在</h2>
-      <div class="tablewrap"><table class="t"><thead><tr><th>管理番号</th><th>所蔵場所</th><th>状態</th><th>返却予定</th></tr></thead><tbody>
+      <div class="tablewrap"><table class="t holdings"><thead><tr><th>管理番号</th><th>所蔵場所</th><th>状態</th><th>返却予定</th></tr></thead><tbody>
         {items.map((i) => {
           const sn = shelfName(i.sk, i.sn);
           return <tr><td>{formatControl(i.control_number)}{user?.role === 'admin' && <> <a class="muted" href={`/admin/items/${formatControl(i.control_number)}`} style="text-decoration:underline">管理</a></>}</td>
-            <td class="loc">{sn && i.tier ? `${sn}・${i.tier}段` : sn ? sn : '所蔵場所未登録'}{i.call_number ? <span class="muted"> / 請求記号 {i.call_number}</span> : null}</td>
+            <td class="loc">{sn && i.tier ? `${sn}・${i.tier}段` : sn ? sn : '所蔵場所未登録'}{i.call_number ? <span class="muted"> / 請求記号 {i.call_number}</span> : null}
+              {user?.role === 'admin' && <LocationForm control={i.control_number} shelves={shelves} csrf={c.get('csrf')} from="book" />}</td>
             <td>{statusBadge(i.status)}{sn && i.tier ? <span class="muted">（{i.status === 'available' ? '貸出可能' : '貸出中'}）</span> : null}
               {user?.role === 'admin' && i.status === 'available' && <form class="lend" method="post" action={`/admin/items/${i.control_number}/borrow`}><Csrf token={c.get('csrf')} /><button class="primary small" type="submit">借りる</button></form>}
               {user?.role === 'admin' && i.borrower === user.id && <form class="lend" method="post" action={`/admin/items/${i.control_number}/return`}><span class="muted">あなたが借りています</span> <Csrf token={c.get('csrf')} /><button class="secondary small" type="submit">返却する</button></form>}</td><td>{i.due ?? ''}</td></tr>;
@@ -267,5 +273,5 @@ pub.get('/', async (c) => {
   const overdue = user ? (await db.prepare(`SELECT i.control_number,m.title,l.due_date FROM loans l JOIN items i ON i.id=l.item_id LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE l.user_id=? AND l.returned_at IS NULL AND l.due_date<? ORDER BY l.due_date LIMIT 5`).bind(user.id, today).all<any>()).results : [];
   const total = classes.results.reduce((a, r) => a + r.n, 0);
   const count = (d: number) => classes.results.find((r) => r.d === String(d))?.n ?? 0;
-  return L(c, 'ホーム', 'home', <HomeView d={{ user, news: books.results, my, overdue, notices: notices.results, ndc: NDC_LABELS.map((label, d) => ({ d, label, count: count(d) })), total, maxLoans, loanDays, maxRenewals }} />);
+  return L(c, 'ホーム', 'home', <HomeView d={{ user, news: books.results, my, overdue, notices: notices.results, ndc: NDC_LABELS.map((label, d) => ({ d, label, count: count(d) })), total, maxLoans, loanDays, maxRenewals }} />, ['/scanner.js', '/searchscan.js']);
 });

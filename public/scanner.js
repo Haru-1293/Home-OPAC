@@ -92,25 +92,30 @@
       const s = document.createElement('script'); s.src = '/zxing.js'; s.onload = () => res(window.ZXing); s.onerror = rej; document.head.appendChild(s);
     });
   }
-  async function startIsbnCamera(video, onIsbn, hooks) {
+  // 横長の枠で連続読み取り。pick は読んだ文字列を値にする(対象外は null)。f は枠(表示範囲に対する割合)
+  async function startBarcodeCamera(video, onValue, hooks, opt) {
     hooks = hooks || {};
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     video.srcObject = stream; await video.play();
     // 焦点が合うまで連続オートフォーカスを要求(対応端末のみ)
     try { const tr = stream.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {}; if (caps.focusMode && caps.focusMode.includes('continuous')) await tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) { /* 非対応 */ }
     let detector = null;
-    if ('BarcodeDetector' in window) { try { const f = await BarcodeDetector.getSupportedFormats(); if (f.includes('ean_13')) detector = new BarcodeDetector({ formats: ['ean_13'] }); } catch (e) { /* フォールバックへ */ } }
+    if ('BarcodeDetector' in window) { try { const f = await BarcodeDetector.getSupportedFormats(); if (opt.formats.every((x) => f.includes(x))) detector = new BarcodeDetector({ formats: opt.formats }); } catch (e) { /* フォールバックへ */ } }
     const Z = detector ? null : await loadZxing();
+    // QR は貸出画面でも使っている jsQR で読む(ZXing は1次元バーコード用)
+    const qr = !detector && opt.formats.includes('qr_code') ? await loadJsQR() : null;
     const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
     let reader = null;
-    if (Z) { reader = new Z.MultiFormatReader(); const h = new Map(); h.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13]); h.set(Z.DecodeHintType.TRY_HARDER, true); reader.setHints(h); }
+    if (Z) { reader = new Z.MultiFormatReader(); const h = new Map(); h.set(Z.DecodeHintType.POSSIBLE_FORMATS, opt.formats.filter((x) => x !== 'qr_code').map((x) => Z.BarcodeFormat[x.toUpperCase()])); h.set(Z.DecodeHintType.TRY_HARDER, true); reader.setHints(h); }
     function zxDecode(sx, sy, sw, sh) {
       const w = Math.min(1100, Math.round(sw)), hgt = Math.max(1, Math.round(sh * (w / sw)));
       canvas.width = w; canvas.height = hgt; ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, hgt);
-      const d = ctx.getImageData(0, 0, w, hgt).data, lum = new Uint8ClampedArray(w * hgt);
+      const d = ctx.getImageData(0, 0, w, hgt).data;
+      if (qr) { const r = qr(d, w, hgt, { inversionAttempts: 'dontInvert' }); if (r && r.data) return r.data; }
+      const lum = new Uint8ClampedArray(w * hgt);
       for (let i = 0, j = 0; i < d.length; i += 4, j++) lum[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
       const src = new Z.RGBLuminanceSource(lum, w, hgt);
-      try { return reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(src))).getText(); } catch (e) { return null; }
+      try { return reader.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(src))).getText(); } catch (e) { return null; }
     }
     let stopped = false, busy = false, last = '', lastAt = 0;
     async function tick() {
@@ -122,20 +127,20 @@
           const vw = video.videoWidth, vh = video.videoHeight, er = video.clientWidth / Math.max(1, video.clientHeight);
           let vis = { x: 0, y: 0, w: vw, h: vh };
           if (vw / vh > er) { vis.w = vh * er; vis.x = (vw - vis.w) / 2; } else { vis.h = vw / er; vis.y = (vh - vis.h) / 2; }
-          const fr = { x: vis.x + vis.w * 0.05, y: vis.y + vis.h * 0.25, w: vis.w * 0.9, h: vis.h * 0.5 };
+          const fr = { x: vis.x + vis.w * 0.05, y: vis.y + vis.h * opt.top, w: vis.w * 0.9, h: vis.h * (1 - 2 * opt.top) };
           let isbns = [];
           if (detector) {
             const found = await detector.detect(video);
             const inFrame = found.filter((f) => f.cornerPoints && f.cornerPoints.every((p) => p.x >= fr.x && p.x <= fr.x + fr.w && p.y >= fr.y && p.y <= fr.y + fr.h));
-            isbns = inFrame.map((f) => f.rawValue).filter(bookOrMagazine);
+            isbns = inFrame.map((f) => opt.pick(f.rawValue)).filter(Boolean);
             if (!isbns.length && found.length && hooks.onOutside && !inFrame.length) hooks.onOutside();
           } else {
             // 全体 → 上半分 → 下半分の順(2段バーコードのISBN側を拾うため)
-            for (const [dy, hh] of [[0, 1], [0, 0.55], [0.45, 0.55]]) { const t = zxDecode(fr.x, fr.y + fr.h * dy, fr.w, fr.h * hh); if (t && bookOrMagazine(t)) { isbns = [t]; break; } }
+            for (const [dy, hh] of [[0, 1], [0, 0.55], [0.45, 0.55]]) { const t = zxDecode(fr.x, fr.y + fr.h * dy, fr.w, fr.h * hh); const v = t && opt.pick(t); if (v) { isbns = [v]; break; } }
           }
           const uniq = [...new Set(isbns)];
           if (uniq.length > 1) { if (hooks.onAmbiguous) hooks.onAmbiguous(); }
-          else if (uniq.length === 1) { const now = Date.now(); if (uniq[0] !== last || now - lastAt > 2500) { last = uniq[0]; lastAt = now; onIsbn(uniq[0]); } else lastAt = now; }
+          else if (uniq.length === 1) { const now = Date.now(); if (uniq[0] !== last || now - lastAt > 2500) { last = uniq[0]; lastAt = now; onValue(uniq[0]); } else lastAt = now; }
         } catch (e) { /* フレーム単位の失敗は無視 */ }
         busy = false;
       }
@@ -144,6 +149,10 @@
     tick();
     return { engine: detector ? 'native' : 'zxing', stop() { stopped = true; stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; } };
   }
+  const startIsbnCamera = (video, onIsbn, hooks) => startBarcodeCamera(video, onIsbn, hooks, { formats: ['ean_13'], top: 0.25, pick: (s) => (bookOrMagazine(s) ? s : null) });
+  // 管理しおり: QR と Code 128 のどちらでも同じ管理番号として扱う
+  const itemCode = (s) => { const p = parse(s); return p.type === 'item' ? 'B' + p.code.replace(/^B/i, '').padStart(6, '0') : null; };
+  const startItemCamera = (video, onCode, hooks) => startBarcodeCamera(video, onCode, hooks, { formats: ['qr_code', 'code_128'], top: 0.1, pick: itemCode });
   function bindCameraButton(btnId, wrapId, videoId, onText, hooks) {
     const btn = document.getElementById(btnId), wrap = document.getElementById(wrapId), video = document.getElementById(videoId); let cam = null;
     if (!btn) return;
@@ -153,5 +162,5 @@
       catch (e) { wrap.hidden = true; alert('カメラを起動できませんでした。ブラウザのカメラ許可とHTTPS接続をご確認ください。'); }
     });
   }
-  window.Scanner = { parse, attachHid, startCamera, bindCameraButton, startIsbnCamera, isbnOk, magazineOk };
+  window.Scanner = { parse, attachHid, startCamera, bindCameraButton, startIsbnCamera, startItemCamera, itemCode, isbnOk, magazineOk };
 })();

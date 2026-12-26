@@ -2,6 +2,7 @@ import type { SessionUser } from '../env';
 import { FIELDS } from '../lib/search';
 import { formatControl } from '../lib/control';
 import { jstDate } from '../lib/db';
+import { SearchScan } from './searchScan';
 import { ADMIN_MENU } from './adminMenu';
 import { Icon } from './icons';
 
@@ -26,7 +27,8 @@ export function HomeView({ d }: { d: HomeData }) {
           {FIELDS.map(([v, l], i) => <label><input type="radio" name="f" value={v} checked={i === 0} /><span>{l}</span></label>)}
         </div>
         <div class="input-group input-group-lg"><input class="form-control" id="q" type="search" name="q" enterkeyhint="search" aria-label="検索語" placeholder="書名、著者、ISBNなど" required /><button class="btn btn-primary px-4" type="submit">検索</button></div>
-        <div class="mt-2 small"><a href="/catalog">詳細検索</a><span class="text-body-secondary ms-3">蔵書 {d.total.toLocaleString('ja-JP')}冊</span></div>
+        <SearchScan />
+        <div class="mt-2 small"><a href="/catalog?adv=1">詳細検索</a><span class="text-body-secondary ms-3">蔵書 {d.total.toLocaleString('ja-JP')}冊</span></div>
       </form>
       <div class="home-cols">
         <div class="home-main">

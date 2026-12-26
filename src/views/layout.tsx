@@ -6,8 +6,8 @@ import { ADMIN_MENU } from './adminMenu';
 export interface LayoutProps { title: string; user: SessionUser | null; csrf: string; active?: 'home' | 'catalog' | 'my' | 'admin' | ''; ok?: string; err?: string; scripts?: string[]; children?: Child; appName?: string; noHeader?: boolean }
 export const Csrf = ({ token }: { token: string }) => <input type="hidden" name="_csrf" value={token} />;
 
-const Tab = ({ href, icon, label, on, focus }: { href: string; icon: IconName; label: string; on?: boolean; focus?: string }) => (
-  <a href={href} aria-current={on ? 'page' : undefined} data-focus={focus}><Icon n={icon} /><span>{label}</span></a>
+const Tab = ({ href, icon, label, on }: { href: string; icon: IconName; label: string; on?: boolean }) => (
+  <a href={href} aria-current={on ? 'page' : undefined}><Icon n={icon} /><span>{label}</span></a>
 );
 
 export function Layout(p: LayoutProps) {
@@ -58,7 +58,7 @@ export function Layout(p: LayoutProps) {
         <footer class="site noprint">{name} 蔵書検索・貸出管理システム<br />書誌情報: openBD、国立国会図書館サーチ、Google Books<br />分類名: 日本十進分類法 新訂9版(日本図書館協会、CC BY)</footer>
         <nav class="tabbar noprint" aria-label="主な操作">
           <Tab href="/" icon="house" label="ホーム" on={p.active === 'home'} />
-          <Tab href={p.active === 'home' ? '#q' : '/catalog'} icon="search" label="さがす" on={p.active === 'catalog'} focus={p.active === 'home' ? 'q' : undefined} />
+          <Tab href="/catalog?adv=1" icon="search" label="さがす" on={p.active === 'catalog'} />
           {u ? (<>
             <Tab href="/my-library" icon="book-marked" label="マイ本棚" on={p.active === 'my'} />
             <Tab href="/my-library#card" icon="id-card" label="貸出カード" />
@@ -70,7 +70,6 @@ export function Layout(p: LayoutProps) {
           </>)}
         </nav>
         {admin && <script src="/vendor/bootstrap.bundle.min.js" defer></script>}
-        <script src="/nav.js" defer></script>
         {(p.scripts || []).map((s) => <script src={s} defer></script>)}
       </body>
     </html>
