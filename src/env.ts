@@ -1,5 +1,7 @@
 export type Role = 'member' | 'admin';
+export interface RateLimiter { limit(o: { key: string }): Promise<{ success: boolean }> }
 export interface Bindings {
+  RL_AUTH?: RateLimiter; RL_SEARCH?: RateLimiter; RL_ALL?: RateLimiter;
   DB: D1Database;
   ASSETS: Fetcher;
   APP_NAME: string;
@@ -25,5 +27,6 @@ export interface Variables {
   user: SessionUser | null;
   csrf: string;
   sessionHash: string | null;
+  flash: { ok?: string; err?: string };
 }
 export type AppEnv = { Bindings: Bindings; Variables: Variables };

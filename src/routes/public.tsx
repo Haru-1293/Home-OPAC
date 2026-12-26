@@ -14,15 +14,15 @@ import { LocationForm } from '../views/location';
 import { SearchScan } from '../views/searchScan';
 import { NdcGuide, NdcTrail } from '../views/ndc';
 import { normalizeIsbn } from '../lib/isbn';
+import { flashRedirect } from '../lib/flash';
 import { coverCandidates, fetchCover, isAllowedCoverUrl, PLACEHOLDER_SVG } from '../lib/books';
 import { formatControl, parseControl } from '../lib/control';
 import { csvEscape } from '../lib/csv';
 import { shelfName } from '../lib/circulation';
 
 export const pub = new Hono<AppEnv>();
-const flash = (c: any) => ({ ok: c.req.query('m')?.slice(0, 200), err: c.req.query('e')?.slice(0, 200) });
 const L = (c: any, title: string, active: any, children: any, scripts?: string[]) =>
-  c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active={active} appName={c.env.APP_NAME} scripts={scripts} {...flash(c)}>{children}</Layout>);
+  c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active={active} appName={c.env.APP_NAME} scripts={scripts} {...c.get('flash')}>{children}</Layout>);
 
 // ---------- 検索 ----------
 const SEARCH_SELECT = `SELECT m.id,m.title,m.authors,m.publisher,m.pub_date,m.isbn13,m.series,
@@ -226,22 +226,23 @@ pub.get('/auth/start/:provider', async (c) => {
         ? { purpose: 'admin_invite', adminTokenHash: await sha256Hex(adminToken), returnTo: '/admin' }
         : { purpose: 'login', inviteCode: c.req.query('invite') || undefined, returnTo: c.req.query('return') };
     }
-    const url = await startOidc(c.env, c.req.url, p, opts), state = new URL(url).searchParams.get('state')!;
+    const { url, state, sealed } = await startOidc(c.env, c.req.url, p, opts);
     // state を開始したブラウザに紐づける(他人の認証結果を開かされてログインする「ログインCSRF」を防ぐ)
-    setCookie(c, stateCookie(state), state, { httpOnly: true, secure: here.protocol === 'https:', sameSite: 'Lax', path: '/auth', maxAge: STATE_TTL_MS / 1000 });
+    setCookie(c, stateCookie(state), sealed, { httpOnly: true, secure: here.protocol === 'https:', sameSite: 'Lax', path: '/auth', maxAge: STATE_TTL_MS / 1000 });
     return c.redirect(url);
-  } catch (e) { return c.redirect('/login?e=' + encodeURIComponent(e instanceof Error ? e.message : '認証を開始できません')); }
+  } catch (e) { return flashRedirect(c, '/login', undefined, e instanceof Error ? e.message : '認証を開始できません'); }
 });
 pub.get('/auth/callback', async (c) => {
   const code = c.req.query('code'), state = c.req.query('state');
-  if (c.req.query('error') || !code || !state) return c.redirect('/login?e=' + encodeURIComponent('認証が完了しませんでした'));
-  if (getCookie(c, stateCookie(state)) !== state) return c.redirect('/login?e=' + encodeURIComponent('このブラウザで開始した認証ではないか、有効期限が切れています。ログインからやり直してください'));
+  if (c.req.query('error') || !code || !state) return flashRedirect(c, '/login', undefined, '認証が完了しませんでした');
+  const sealed = getCookie(c, stateCookie(state));
+  if (!sealed) return flashRedirect(c, '/login', undefined, 'このブラウザで開始した認証ではないか、有効期限が切れています。ログインからやり直してください');
   deleteCookie(c, stateCookie(state), { path: '/auth' });
   try {
-    const r = await finishOidc(c.env, c.req.url, code, state);
+    const r = await finishOidc(c.env, c.req.url, code, state, sealed);
     if (r.purpose === 'link') {
       const u = c.get('user'); if (!u || u.id !== r.userId) throw new AuthError('セッションが一致しません。もう一度お試しください');
-      await linkIdentity(c.env.DB, u.id, r.claims); return c.redirect('/my-library?m=' + encodeURIComponent('アカウントを連携しました') + '#settings');
+      await linkIdentity(c.env.DB, u.id, r.claims); return flashRedirect(c, '/my-library#settings', 'アカウントを連携しました');
     }
     const userId = await resolveLogin(c.env, r);
     const { sid } = await createSession(c.env.DB, userId, c.req.header('user-agent') ?? null);
@@ -251,7 +252,7 @@ pub.get('/auth/callback', async (c) => {
   } catch (e) {
     const msg = e instanceof AuthError ? e.message : '認証に失敗しました。時間をおいてお試しください';
     if (!(e instanceof AuthError)) console.error('oidc callback', e);
-    return c.redirect('/login?e=' + encodeURIComponent(msg));
+    return flashRedirect(c, '/login', undefined, msg);
   }
 });
 pub.post('/logout', async (c) => {

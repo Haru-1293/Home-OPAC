@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
 import type { Bindings, SessionUser } from '../env';
 import { addMs, audit, getSetting, ts } from './db';
-import { randomToken, sha256Hex, sha256B64url, uuid } from './crypto';
+import { randomToken, sha256Hex, sha256B64url, uuid, encryptJson, decryptJson } from './crypto';
 
 export const SESSION_TTL_MS = 14 * 24 * 3600_000;
 export const STATE_TTL_MS = 10 * 60_000;
@@ -56,31 +56,43 @@ export async function destroySession(db: D1Database, hash: string): Promise<void
 
 // ---- OIDC ----
 export interface StartOpts { purpose: 'login' | 'link' | 'admin_invite'; userId?: string; inviteCode?: string; adminTokenHash?: string; returnTo?: string; }
-export async function startOidc(env: Bindings, reqUrl: string, provider: ProviderId, o: StartOpts): Promise<string> {
+/**
+ * ログイン前の一時データ(state・PKCE・パスキーのチャレンジ)は、DBに書かず暗号化してブラウザ側に持たせる。
+ * 誰でも何度でも呼べる操作でDBの書き込み上限を使い切れないようにするため。
+ */
+export function sealKey(env: Bindings): string {
+  // SECRET_KEY 未設定でもログインできなくならないよう、OAuthのシークレットを代わりに使う(空の鍵は使わない)
+  const k = env.SECRET_KEY || env.GOOGLE_CLIENT_SECRET || env.MS_CLIENT_SECRET;
+  if (!k) throw new Error('暗号鍵(SECRET_KEY)が設定されていません');
+  return 'login-state:' + k;
+}
+interface PendingAuth { state: string; nonce: string; verifier: string; provider: ProviderId; purpose: string; userId: string | null; inviteCode: string | null; adminTokenHash: string | null; returnTo: string; exp: number }
+
+export async function startOidc(env: Bindings, reqUrl: string, provider: ProviderId, o: StartOpts): Promise<{ url: string; state: string; sealed: string }> {
   const cfg = providerConfig(env, provider);
   if (!cfg) throw new Error('このログイン方法は設定されていません');
   const state = randomToken(24), nonce = randomToken(16), verifier = randomToken(48);
-  await env.DB.prepare("DELETE FROM oauth_states WHERE expires_at<datetime('now')").run();
-  await env.DB.prepare('INSERT INTO oauth_states(state_hash,nonce,code_verifier,provider,purpose,user_id,invite_code,admin_token_hash,return_to,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-    .bind(await sha256Hex(state), nonce, verifier, provider, o.purpose, o.userId ?? null, o.inviteCode ?? null, o.adminTokenHash ?? null, safeReturn(o.returnTo), addMs(STATE_TTL_MS)).run();
+  const ret = safeReturn(o.returnTo);
+  // クッキーの上限(4KB)に収める
+  const pending: PendingAuth = { state, nonce, verifier, provider, purpose: o.purpose, userId: o.userId ?? null, inviteCode: o.inviteCode?.slice(0, 64) ?? null, adminTokenHash: o.adminTokenHash ?? null, returnTo: ret.length > 1000 ? '/' : ret, exp: Date.now() + STATE_TTL_MS };
+  const sealed = await encryptJson(sealKey(env), pending);
   const u = new URL(cfg.authUrl);
   u.search = new URLSearchParams({ client_id: cfg.clientId, response_type: 'code', redirect_uri: baseUrl(env, reqUrl) + '/auth/callback', scope: cfg.scope, state, nonce,
     code_challenge: await sha256B64url(verifier), code_challenge_method: 'S256', ...(provider === 'google' ? { prompt: 'select_account' } : { prompt: 'select_account' }) }).toString();
-  return u.toString();
+  return { url: u.toString(), state, sealed };
 }
 
 export interface Claims { iss: string; sub: string; email: string | null; emailVerified: boolean; name: string | null; provider: ProviderId; }
 export type CallbackResult = { claims: Claims; purpose: string; userId: string | null; inviteCode: string | null; adminTokenHash: string | null; returnTo: string };
 
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
-export async function finishOidc(env: Bindings, reqUrl: string, code: string, state: string): Promise<CallbackResult> {
-  const row = await env.DB.prepare("DELETE FROM oauth_states WHERE state_hash=? AND expires_at>datetime('now') RETURNING *")
-    .bind(await sha256Hex(state)).first<{ nonce: string; code_verifier: string; provider: ProviderId; purpose: string; user_id: string | null; invite_code: string | null; admin_token_hash: string | null; return_to: string | null }>();
-  if (!row) throw new Error('認証の有効期限が切れたか、不正な要求です。最初からやり直してください');
+export async function finishOidc(env: Bindings, reqUrl: string, code: string, state: string, sealed: string): Promise<CallbackResult> {
+  const row = await decryptJson<PendingAuth>(sealKey(env), sealed).catch(() => null);
+  if (!row || row.state !== state || !(row.exp > Date.now())) throw new AuthError('認証の有効期限が切れたか、不正な要求です。最初からやり直してください');
   const cfg = providerConfig(env, row.provider);
   if (!cfg) throw new Error('このログイン方法は設定されていません');
   const tr = await fetch(cfg.tokenUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: baseUrl(env, reqUrl) + '/auth/callback', client_id: cfg.clientId, client_secret: cfg.clientSecret, code_verifier: row.code_verifier }) });
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: baseUrl(env, reqUrl) + '/auth/callback', client_id: cfg.clientId, client_secret: cfg.clientSecret, code_verifier: row.verifier }) });
   if (!tr.ok) throw new Error('認証サーバーからトークンを取得できませんでした');
   const tok = (await tr.json()) as { id_token?: string };
   if (!tok.id_token) throw new Error('IDトークンがありません');
@@ -95,7 +107,7 @@ export async function finishOidc(env: Bindings, reqUrl: string, code: string, st
   if (row.provider === 'google') verified = payload.email_verified === true || payload.email_verified === 'true';
   // xms_edov は email クレームの検証結果。preferred_username で代用した値には適用しない
   else verified = payload.tid === MS_CONSUMER_TID || (typeof payload.email === 'string' && (payload.xms_edov === true || payload.xms_edov === '1'));
-  return { purpose: row.purpose, userId: row.user_id, inviteCode: row.invite_code, adminTokenHash: row.admin_token_hash, returnTo: safeReturn(row.return_to),
+  return { purpose: row.purpose, userId: row.userId, inviteCode: row.inviteCode, adminTokenHash: row.adminTokenHash, returnTo: safeReturn(row.returnTo),
     claims: { iss: payload.iss, sub: payload.sub, email, emailVerified: verified, name: typeof payload.name === 'string' ? payload.name : null, provider: row.provider } };
 }
 

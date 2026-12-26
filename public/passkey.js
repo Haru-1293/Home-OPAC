@@ -37,7 +37,7 @@
         const cred = await navigator.credentials.create({ publicKey: creationOptions(opt.options) });
         const res = await post('/passkeys/register/verify', { challengeId: opt.challengeId, response: regJSON(cred), name: document.getElementById('pkName')?.value || '' });
         if (!res.ok) throw new Error(res.error);
-        location.href = '/my-library?m=' + encodeURIComponent('パスキーを追加しました') + '#settings'; location.reload();
+        location.hash = 'settings'; location.reload();
       } catch (e) { say(cancelled(e) ? 'キャンセルされました' : (e.message || '登録に失敗しました'), !cancelled(e)); addBtn.disabled = false; }
     });
   }

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { Layout, Page, Csrf } from '../views/layout';
 import { requireUser } from '../middleware';
+import { flashRedirect } from '../lib/flash';
 import { enabledProviders } from '../lib/auth';
 import { renewItem, reserve, cancelReservation } from '../lib/circulation';
 import { formatControl } from '../lib/control';
@@ -18,7 +19,7 @@ import { loginMethodCount } from '../lib/passkey';
 export const member = new Hono<AppEnv>();
 member.use('/my-library/*', requireUser); member.use('/my-library', requireUser);
 
-const back = (c: any, path: string, m?: string, e?: string) => c.redirect(path + (m ? '?m=' + encodeURIComponent(m) : e ? '?e=' + encodeURIComponent(e) : ''));
+const back = (c: any, path: string, m?: string, e?: string) => flashRedirect(c, path, m, e);
 
 member.get('/my-library', async (c) => {
   const u = c.get('user')!, db = c.env.DB, today = jstDate();
@@ -33,7 +34,7 @@ member.get('/my-library', async (c) => {
   const origin = new URL(c.req.url).origin;
   void origin;
   const pr = ['', '高', '中', '低'];
-  return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js", "/passkey.js", "/scanner.js", "/wishscan.js"]} ok={c.req.query('m')?.slice(0, 200)} err={c.req.query('e')?.slice(0, 200)}>
+  return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js", "/passkey.js", "/scanner.js", "/wishscan.js"]} ok={c.get('flash')?.ok} err={c.get('flash')?.err}>
     <Page>
       <h1 class="pt">マイライブラリ</h1>
       <h2 class="section-title" id="loans">貸出中の本</h2>

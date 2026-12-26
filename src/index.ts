@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import type { AppEnv, Bindings } from './env';
 import { sessionMw, csrfMw } from './middleware';
+import { flashMw } from './lib/flash';
+import { limitMw } from './lib/ratelimit';
 import { pub } from './routes/public';
 import { member } from './routes/member';
 import { passkey } from './routes/passkey';
@@ -10,6 +12,8 @@ import { sendDueNotices } from './lib/notify';
 
 const app = new Hono<AppEnv>();
 app.use('*', sessionMw);
+app.use('*', limitMw);
+app.use('*', flashMw);
 app.use('*', csrfMw);
 app.route('/', pub);
 app.route('/', member);

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { Layout, Page, Csrf, statusBadge, fmtDate } from '../views/layout';
 import { requireAdmin } from '../middleware';
+import { flashRedirect } from '../lib/flash';
 import { audit, jstDate } from '../lib/db';
 import { Icon } from '../views/icons';
 import { ADMIN_MENU } from '../views/adminMenu';
@@ -24,8 +25,8 @@ export const admin = new Hono<AppEnv>();
 admin.use('/admin', requireAdmin); admin.use('/admin/*', requireAdmin);
 
 export const AL = (c: any, title: string, children: any, scripts?: string[]) =>
-  c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active="admin" appName={c.env.APP_NAME} scripts={scripts} ok={c.req.query('m')?.slice(0, 300)} err={c.req.query('e')?.slice(0, 300)}>{children}</Layout>);
-export const go = (c: any, path: string, m?: string, e?: string) => c.redirect(path + (m ? (path.includes('?') ? '&' : '?') + 'm=' + encodeURIComponent(m) : e ? (path.includes('?') ? '&' : '?') + 'e=' + encodeURIComponent(e) : ''));
+  c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active="admin" appName={c.env.APP_NAME} scripts={scripts} ok={c.get('flash')?.ok} err={c.get('flash')?.err}>{children}</Layout>);
+export const go = (c: any, path: string, m?: string, e?: string) => flashRedirect(c, path, m, e);
 
 admin.get('/admin', (c) => AL(c, '管理機能', (
   <Page><h1 class="pt">図書室の管理</h1><p class="muted">管理者も通常の利用者機能(<a href="/my-library">マイライブラリ</a>)を利用できます。</p>

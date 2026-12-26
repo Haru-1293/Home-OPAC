@@ -2,8 +2,8 @@ import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthen
 import type { AuthenticatorTransport, RegistrationResponseJSON, AuthenticationResponseJSON } from '@simplewebauthn/server';
 import type { Bindings, SessionUser } from '../env';
 import { addMs, audit } from './db';
-import { b64url, fromB64url, randomToken, sha256Hex } from './crypto';
-import { baseUrl } from './auth';
+import { b64url, fromB64url, randomToken, sha256Hex, encryptJson, decryptJson } from './crypto';
+import { baseUrl, sealKey } from './auth';
 
 const CHALLENGE_TTL_MS = 5 * 60_000;
 export const MAX_PASSKEYS = 10;
@@ -12,7 +12,7 @@ export const MAX_PASSKEYS = 10;
 export function rp(env: Bindings, reqUrl: string) {
   const origin = baseUrl(env, reqUrl); return { rpID: new URL(origin).hostname, origin, rpName: env.APP_NAME || '私の図書室' };
 }
-async function putChallenge(db: D1Database, challenge: string, purpose: 'register' | 'login', userId: string | null): Promise<string> {
+async function putChallenge(db: D1Database, challenge: string, purpose: 'register', userId: string | null): Promise<string> {
   const id = randomToken(24);
   await db.prepare("DELETE FROM webauthn_challenges WHERE expires_at<datetime('now')").run();
   await db.prepare('INSERT INTO webauthn_challenges(id_hash,challenge,purpose,user_id,expires_at) VALUES(?,?,?,?,?)').bind(await sha256Hex(id), challenge, purpose, userId, addMs(CHALLENGE_TTL_MS)).run();
@@ -53,11 +53,13 @@ export async function loginOptions(env: Bindings, reqUrl: string) {
   const { rpID } = rp(env, reqUrl);
   // allowCredentials を指定しない = 端末に保存されたパスキーから選ぶ(ユーザー名入力なし)
   const options = await generateAuthenticationOptions({ rpID, userVerification: 'required' });
-  return { options, challengeId: await putChallenge(env.DB, options.challenge, 'login', null) };
+  // DBには書かない(未ログインで何度でも呼べるため)。challengeId は暗号化したチャレンジそのもの
+  const pending = { t: 'pk', challenge: options.challenge, exp: Date.now() + CHALLENGE_TTL_MS };
+  return { options, challengeId: await encryptJson(sealKey(env), pending) };
 }
 export async function verifyLogin(env: Bindings, reqUrl: string, challengeId: string, response: AuthenticationResponseJSON): Promise<string> {
-  const ch = await takeChallenge(env.DB, challengeId, 'login');
-  if (!ch) throw new Error('認証の有効期限が切れました。もう一度お試しください');
+  const ch = await decryptJson<{ t: string; challenge: string; exp: number }>(sealKey(env), String(challengeId)).catch(() => null);
+  if (!ch || ch.t !== 'pk' || !(ch.exp > Date.now())) throw new Error('認証の有効期限が切れました。もう一度お試しください');
   const pk = await env.DB.prepare('SELECT p.*, u.status FROM passkeys p JOIN users u ON u.id=p.user_id WHERE p.id=?').bind(response.id).first<{ id: string; user_id: string; public_key: string; counter: number; transports: string | null; status: string }>();
   if (!pk) throw new Error('このパスキーは登録されていません');
   const { rpID, origin } = rp(env, reqUrl);
@@ -66,6 +68,10 @@ export async function verifyLogin(env: Bindings, reqUrl: string, challengeId: st
   if (!v.verified) throw new Error('パスキーを検証できませんでした');
   if (pk.status === 'suspended') throw new Error('このアカウントは停止されています');
   if (pk.status !== 'active') throw new Error('登録は管理者の承認待ちです');
+  // チャレンジは1回限り。署名の検証に通った要求だけを記録する
+  await env.DB.prepare("DELETE FROM webauthn_challenges WHERE expires_at<datetime('now')").run();
+  try { await env.DB.prepare("INSERT INTO webauthn_challenges(id_hash,challenge,purpose,user_id,expires_at) VALUES(?,?,'login',?,?)").bind(await sha256Hex('used:' + ch.challenge), ch.challenge, pk.user_id, addMs(CHALLENGE_TTL_MS)).run(); }
+  catch { throw new Error('この認証は使用済みです。もう一度お試しください'); }
   // カウンタは単調増加を確認(同期パスキーは0のままのことがある)
   const nc = v.authenticationInfo.newCounter;
   if (nc !== 0 || pk.counter !== 0) { const r = await env.DB.prepare('UPDATE passkeys SET counter=?, last_used_at=datetime(\'now\') WHERE id=? AND counter<?').bind(nc, pk.id, nc).run(); if (r.meta.changes !== 1) throw new Error('パスキーのカウンタが不正です(複製の可能性)'); }

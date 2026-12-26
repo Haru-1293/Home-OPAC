@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { setCookie } from 'hono/cookie';
 import type { AppEnv } from '../env';
 import { requireUser } from '../middleware';
+import { flashRedirect, setFlash } from '../lib/flash';
 import { createSession, SESSION_TTL_MS } from '../lib/auth';
 import { registrationOptions, verifyRegistration, loginOptions, verifyLogin, loginMethodCount } from '../lib/passkey';
 import { audit } from '../lib/db';
@@ -16,7 +17,7 @@ passkey.post('/passkeys/register/options', requireUser, async (c) => {
 passkey.post('/passkeys/register/verify', requireUser, async (c) => {
   const b = await c.req.json<{ challengeId: string; response: any; name?: string }>().catch(() => null);
   if (!b?.response || !b.challengeId) return fail(c, new Error('不正な要求です'));
-  try { await verifyRegistration(c.env, c.req.url, c.get('user')!, b.challengeId, b.response, String(b.name ?? '')); return c.json({ ok: true }); }
+  try { await verifyRegistration(c.env, c.req.url, c.get('user')!, b.challengeId, b.response, String(b.name ?? '')); setFlash(c, 'パスキーを追加しました'); return c.json({ ok: true }); }
   catch (e) { return fail(c, e instanceof Error && /^[\u3000-\u9fff]/.test(e.message) ? e : new Error('パスキーを登録できませんでした')); }
 });
 // ログイン(未ログインで利用)
@@ -40,12 +41,12 @@ passkey.post('/passkeys/login/verify', async (c) => {
 passkey.post('/my-library/passkeys/:id/rename', requireUser, async (c) => {
   const f = await c.req.parseBody(); const u = c.get('user')!;
   await c.env.DB.prepare('UPDATE passkeys SET name=? WHERE id=? AND user_id=?').bind(String(f.name ?? '').trim().slice(0, 40) || 'パスキー', c.req.param('id'), u.id).run();
-  return c.redirect('/my-library?m=' + encodeURIComponent('名前を変更しました') + '#settings');
+  return flashRedirect(c, '/my-library#settings', '名前を変更しました');
 });
 passkey.post('/my-library/passkeys/:id/delete', requireUser, async (c) => {
   const u = c.get('user')!;
-  if ((await loginMethodCount(c.env.DB, u.id)) <= 1) return c.redirect('/my-library?e=' + encodeURIComponent('最後のログイン手段は削除できません') + '#settings');
+  if ((await loginMethodCount(c.env.DB, u.id)) <= 1) return flashRedirect(c, '/my-library#settings', undefined, '最後のログイン手段は削除できません');
   await c.env.DB.prepare('DELETE FROM passkeys WHERE id=? AND user_id=?').bind(c.req.param('id'), u.id).run();
   await audit(c.env.DB, u, 'passkey_delete', c.req.param('id').slice(0, 12));
-  return c.redirect('/my-library?m=' + encodeURIComponent('パスキーを削除しました') + '#settings');
+  return flashRedirect(c, '/my-library#settings', 'パスキーを削除しました');
 });

@@ -81,7 +81,8 @@ async function invitesPage(c: Context<AppEnv>, fallback?: { url: string; error: 
   const mode = await getSetting(db, 'registration_mode', 'invite');
   const codes = (await db.prepare('SELECT c.*, (SELECT COUNT(*) FROM member_invite_uses u WHERE u.code_id=c.id) uses FROM member_invite_codes c ORDER BY c.created_at DESC').all<any>()).results;
   const admins = (await db.prepare('SELECT id,email,status,created_at,expires_at FROM admin_invites ORDER BY created_at DESC LIMIT 20').all<any>()).results;
-  const shown = c.req.query('code');
+  // URLの値はそのまま表示せず、実在するコードのときだけ出す
+  const shown = codes.find((k) => k.code === c.req.query('code'))?.code;
   const sl: Record<string, string> = { active: '有効', paused: '停止中', revoked: '無効' };
   return AL(c, '招待', (
     <Page><h1 class="pt">招待</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
@@ -242,6 +243,7 @@ admin2.post('/admin/mail/oauth/start', async (c) => {
   if (!['gmail', 'microsoft'].includes(kind) || !s('client_id') || !s('client_secret') || /[\r\n]/.test(s('from'))) return go(c, '/admin/mail', undefined, '入力内容が不正です');
   const state = randomToken(24), verifier = randomToken(48), tenant = s('tenant') || 'common';
   const payload = await sealSecret(c.env, { kind: kind as any, clientId: s('client_id'), clientSecret: s('client_secret'), refreshToken: '', tenant } as any);
+  await c.env.DB.prepare("DELETE FROM oauth_states WHERE expires_at<datetime('now')").run();
   await c.env.DB.prepare('INSERT INTO oauth_states(state_hash,nonce,code_verifier,provider,purpose,user_id,return_to,payload,expires_at) VALUES(?,?,?,?,?,?,?,?,?)')
     .bind(await sha256Hex(state), JSON.stringify({ label: s('label').slice(0, 60), from: s('from') }), verifier, kind, 'mail', c.get('user')!.id, '/admin/mail', payload, addMs(10 * 60_000)).run();
   const redirect = baseUrl(c.env, c.req.url) + '/admin/mail/oauth/callback';
