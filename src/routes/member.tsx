@@ -71,7 +71,7 @@ member.get('/my-library', async (c) => {
       <div class="box sans"><h2>連携アカウント</h2>
         <ul class="list">{ids.map((i) => <li><span>{i.provider === 'google' ? 'Google' : 'Microsoft'}　<span class="muted">{i.email ?? ''}</span></span>
           {ids.length + pks.length > 1 && <form method="post" action={`/my-library/unlink/${i.id}`}><Csrf token={csrf} /><button class="danger small" type="submit">連携解除</button></form>}</li>)}</ul>
-        <div class="hrow" style="margin-top:12px">{provs.filter((p) => !ids.some((i) => i.provider === p.id)).map((p) => <a class="secondary small" href={`/auth/start/${p.id}?purpose=link&_csrf=${encodeURIComponent(csrf)}`}>{p.label}を連携</a>)}</div>
+        <div class="hrow" style="margin-top:12px">{provs.filter((p) => !ids.some((i) => i.provider === p.id)).map((p) => <a class="secondary small" href={`/auth/start/${p.id}?purpose=link`}>{p.label}を連携</a>)}</div>
         <p class="muted" style="font-size:12px">メールアドレスが同じでも自動では統合されません。連携はログイン中にここから行います。</p></div>
       <div class="box sans"><h2>パスキー</h2>
         <p class="muted" style="font-size:12px">このサイト専用のパスキーを追加すると、指紋・顔・PINなどでGoogle/Microsoftを介さずにログインできます(パスワードではありません)。ログイン画面の「パスキーでログイン」から使えます。パスキーはこのサイトのドメインに紐づきます。</p>

@@ -10,7 +10,7 @@ export interface Q { f: string; ndc: string; q: string; title: string; author: s
 export function parseQuery(url: URL): Q {
   const g = (k: string) => (url.searchParams.get(k) || '').trim().slice(0, 200);
   return { f: FIELDS.some(([v]) => v === g('f')) ? g('f') : '', q: g('q'), title: g('title'), author: g('author'), publisher: g('publisher'), isbn: g('isbn'), ndc: normalizeNdc(g('ndc')),
-    op: g('op') === 'or' ? 'or' : 'and', avail: g('avail') === '1', sort: SORTS.some(([v]) => v === g('sort')) ? g('sort') : 'new', page: Math.max(1, parseInt(g('page') || '1', 10) || 1) };
+    op: g('op') === 'or' ? 'or' : 'and', avail: g('avail') === '1', sort: SORTS.some(([v]) => v === g('sort')) ? g('sort') : 'new', page: Math.min(100_000, Math.max(1, parseInt(g('page') || '1', 10) || 1)) };
 }
 
 // 空白とカンマの有無を無視する(「夏目, 漱石」「夏目 漱石」「夏目漱石」を同じとみなす)

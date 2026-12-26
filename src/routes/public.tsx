@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppEnv } from '../env';
 import { Layout, Page, Csrf, statusBadge, clip } from '../views/layout';
-import { enabledProviders, startOidc, finishOidc, resolveLogin, createSession, linkIdentity, AuthError, safeReturn, destroySession, SESSION_TTL_MS, type ProviderId } from '../lib/auth';
+import { enabledProviders, startOidc, finishOidc, resolveLogin, createSession, linkIdentity, AuthError, safeReturn, destroySession, SESSION_TTL_MS, STATE_TTL_MS, baseUrl, type ProviderId, type StartOpts } from '../lib/auth';
 import { sha256Hex, fromB64url } from '../lib/crypto';
 import { getSetting, getSettingInt, audit, likeEscape, jstDate } from '../lib/db';
 import { parseQuery, buildSearch, splitAuthors, SORTS, FIELDS } from '../lib/search';
@@ -88,7 +88,8 @@ pub.get('/catalog/ndc.json', async (c) => {
 pub.get('/catalog/export.tsv', async (c) => {
   const q = parseQuery(new URL(c.req.url)); const { where, binds, order } = buildSearch(q);
   const rows = (await c.env.DB.prepare(`${SEARCH_SELECT} WHERE ${where} ORDER BY ${order} LIMIT 1000`).bind(...binds).all<any>()).results;
-  const esc = (v: unknown) => String(v ?? '').replace(/[\t\r\n]+/g, ' ');
+  // 表計算ソフトが数式として実行しないよう、= + - @ で始まる値は ' を付ける
+  const esc = (v: unknown) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').replace(/^(?=[=+\-@])/, "'");
   const tsv = ['ISBN\t書名\t著者\t出版社\t出版日\t所蔵数\t貸出可能数', ...rows.map((r) => [r.isbn13, r.title, r.authors, r.publisher, r.pub_date, r.total, r.avail].map(esc).join('\t'))].join('\n');
   return new Response('\ufeff' + tsv + '\n', { headers: { 'content-type': 'text/tab-separated-values; charset=utf-8', 'content-disposition': 'attachment; filename="catalog.tsv"' } });
 });
@@ -205,22 +206,37 @@ pub.get('/login', async (c) => {
       <p class="notice">登録方式: {mode === 'invite' ? '招待制(招待コードが必要です)' : mode === 'approval' ? '管理者承認制(登録後、管理者の承認が必要です)' : '公開登録'}</p>
     </Page>), ['/login.js', '/passkey.js']);
 });
+const stateCookie = (state: string) => 'oa_' + state.slice(0, 16);
 pub.get('/auth/start/:provider', async (c) => {
   const p = c.req.param('provider') as ProviderId;
   if (p !== 'google' && p !== 'microsoft') return c.text('not found', 404);
+  // コールバックは PUBLIC_BASE_URL 側に戻るので、下の state クッキーも同じホストで発行する
+  const here = new URL(c.req.url), base = baseUrl(c.env, c.req.url);
+  if (here.origin !== new URL(base).origin) return c.redirect(base + here.pathname + here.search);
   try {
-    const link = c.req.query('purpose') === 'link';
-    if (link) { const u = c.get('user'); if (!u) return c.redirect('/login'); if (c.req.query('_csrf') !== c.get('csrf')) return c.text('不正なリクエスト', 403);
-      return c.redirect(await startOidc(c.env, c.req.url, p, { purpose: 'link', userId: u.id, returnTo: '/my-library#settings' })); }
-    const adminToken = c.req.query('admin_token');
-    return c.redirect(await startOidc(c.env, c.req.url, p, adminToken
-      ? { purpose: 'admin_invite', adminTokenHash: await sha256Hex(adminToken), returnTo: '/admin' }
-      : { purpose: 'login', inviteCode: c.req.query('invite') || undefined, returnTo: c.req.query('return') }));
+    let opts: StartOpts;
+    if (c.req.query('purpose') === 'link') {
+      const u = c.get('user'); if (!u) return c.redirect('/login');
+      // 他サイトからの誘導では連携を始めない(CSRFトークンはURLに載せない)
+      if (!['same-origin', 'none', undefined].includes(c.req.header('sec-fetch-site'))) return c.text('不正なリクエスト', 403);
+      opts = { purpose: 'link', userId: u.id, returnTo: '/my-library#settings' };
+    } else {
+      const adminToken = c.req.query('admin_token');
+      opts = adminToken
+        ? { purpose: 'admin_invite', adminTokenHash: await sha256Hex(adminToken), returnTo: '/admin' }
+        : { purpose: 'login', inviteCode: c.req.query('invite') || undefined, returnTo: c.req.query('return') };
+    }
+    const url = await startOidc(c.env, c.req.url, p, opts), state = new URL(url).searchParams.get('state')!;
+    // state を開始したブラウザに紐づける(他人の認証結果を開かされてログインする「ログインCSRF」を防ぐ)
+    setCookie(c, stateCookie(state), state, { httpOnly: true, secure: here.protocol === 'https:', sameSite: 'Lax', path: '/auth', maxAge: STATE_TTL_MS / 1000 });
+    return c.redirect(url);
   } catch (e) { return c.redirect('/login?e=' + encodeURIComponent(e instanceof Error ? e.message : '認証を開始できません')); }
 });
 pub.get('/auth/callback', async (c) => {
   const code = c.req.query('code'), state = c.req.query('state');
   if (c.req.query('error') || !code || !state) return c.redirect('/login?e=' + encodeURIComponent('認証が完了しませんでした'));
+  if (getCookie(c, stateCookie(state)) !== state) return c.redirect('/login?e=' + encodeURIComponent('このブラウザで開始した認証ではないか、有効期限が切れています。ログインからやり直してください'));
+  deleteCookie(c, stateCookie(state), { path: '/auth' });
   try {
     const r = await finishOidc(c.env, c.req.url, code, state);
     if (r.purpose === 'link') {

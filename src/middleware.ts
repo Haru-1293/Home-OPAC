@@ -13,6 +13,7 @@ export const sessionMw: MiddlewareHandler<AppEnv> = async (c, next) => {
   h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'same-origin'); h.set('x-frame-options', 'DENY');
   if (!h.has('content-security-policy') && (h.get('content-type') || '').includes('text/html'))
     h.set('content-security-policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://accounts.google.com https://login.microsoftonline.com");
+  if (new URL(c.req.url).protocol === 'https:') h.set('strict-transport-security', 'max-age=31536000');
   if (c.get('user')) h.set('cache-control', 'private, no-store');
 };
 

@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { Page, Csrf, fmtDate } from '../views/layout';
 import { AL, go } from './admin';
@@ -76,12 +76,12 @@ admin2.post('/admin/items/:n/return', async (c) => {
   return go(c, back, `${formatControl(n)} を返却しました`);
 });
 // ================= 招待 =================
-admin2.get('/admin/invites', async (c) => {
+async function invitesPage(c: Context<AppEnv>, fallback?: { url: string; error: string }) {
   const csrf = c.get('csrf'), db = c.env.DB, base = baseUrl(c.env, c.req.url);
   const mode = await getSetting(db, 'registration_mode', 'invite');
   const codes = (await db.prepare('SELECT c.*, (SELECT COUNT(*) FROM member_invite_uses u WHERE u.code_id=c.id) uses FROM member_invite_codes c ORDER BY c.created_at DESC').all<any>()).results;
   const admins = (await db.prepare('SELECT id,email,status,created_at,expires_at FROM admin_invites ORDER BY created_at DESC LIMIT 20').all<any>()).results;
-  const shown = c.req.query('code'); const showUrl = c.req.query('admin_url');
+  const shown = c.req.query('code');
   const sl: Record<string, string> = { active: '有効', paused: '停止中', revoked: '無効' };
   return AL(c, '招待', (
     <Page><h1 class="pt">招待</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
@@ -100,13 +100,14 @@ admin2.get('/admin/invites', async (c) => {
       <div class="box sans"><form method="post" action="/admin/invites/admin" class="stack"><Csrf token={csrf} /><label class="f">招待先メールアドレス<input type="email" name="email" required placeholder="name@example.com" /></label>
         <p class="muted" style="font-size:12px;margin:0">一時URLを招待メールで送ります。URLは1回限り・有効期限24時間(暫定)。本人がGoogle/Microsoftで認証し、メールアドレスの検証と一致を確認してから権限を付与します。メール送信アカウントが未設定の場合は、URLを画面に1度だけ表示します。</p>
         <div><button class="primary" type="submit">招待メールを送信</button></div></form></div>
-      {showUrl && <div class="flash ok" style="word-break:break-all">メールを送信できなかったため、招待URLを直接お渡しください(この画面を閉じると再表示できません): <br /><strong>{showUrl}</strong></div>}
+      {fallback && <div class="flash ok" style="word-break:break-all">メールを送信できなかった({fallback.error})ため、招待URLを直接お渡しください(この画面を閉じると再表示できません): <br /><strong>{fallback.url}</strong></div>}
       <div class="tablewrap"><table class="t"><thead><tr><th>招待先</th><th>状態</th><th>作成</th><th>期限</th><th>操作</th></tr></thead><tbody>
         {admins.map((a) => { const exp = a.status === 'pending' && a.expires_at <= ts(); const st = exp ? 'expired' : a.status; return <tr><td>{a.email}</td><td>{({ pending: '送信済み(未使用)', used: '使用済み', revoked: '取り消し', expired: '期限切れ' } as any)[st]}</td><td>{fmtDate(a.created_at)}</td><td>{a.expires_at}</td>
           <td class="hrow">{(st === 'pending' || st === 'expired') && <form method="post" action={`/admin/invites/admin/${a.id}/resend`}><Csrf token={csrf} /><button class="secondary small" type="submit">再送(新しいURL)</button></form>}
             {st === 'pending' && <form method="post" action={`/admin/invites/admin/${a.id}/revoke`}><Csrf token={csrf} /><button class="danger small" type="submit">取り消し</button></form>}</td></tr>; })}</tbody></table></div>
     </Page>), ['/app.js']);
-});
+}
+admin2.get('/admin/invites', (c) => invitesPage(c));
 admin2.post('/admin/invites/mode', async (c) => { const f = await c.req.parseBody(); const m = String(f.mode); if (!['invite', 'approval', 'open'].includes(m)) return go(c, '/admin/invites', undefined, '不正な値です'); await setSetting(c.env.DB, 'registration_mode', m); await audit(c.env.DB, c.get('user'), 'registration_mode', m); return go(c, '/admin/invites', '登録方式を変更しました'); });
 admin2.post('/admin/invites/code', async (c) => {
   const f = await c.req.parseBody(); let code = String(f.code ?? '').trim() || generateCode(10);
@@ -123,7 +124,8 @@ async function issueAdminInvite(c: any, email: string, replaceId?: string) {
   const url = `${baseUrl(c.env, c.req.url)}/invite/admin?token=${token}`;
   const r = await sendLogged(c.env, null, { to: [email], subject: `【${c.env.APP_NAME}】管理者への招待`, text: `${c.env.APP_NAME}の管理者に招待されました。\n\n以下のURLを開き、このメールアドレスに紐づくGoogleまたはMicrosoftアカウントで認証してください。\nURLは1回限り有効で、24時間で失効します。\n\n${url}\n\n心当たりがない場合は、このメールを破棄してください。\n` }, 'admin_invite');
   await audit(c.env.DB, c.get('user'), 'admin_invite_create', id, { email, mailed: r.ok });
-  return r.ok ? go(c, '/admin/invites', `${email} に招待メールを送信しました`) : go(c, '/admin/invites?admin_url=' + encodeURIComponent(url), undefined, `メール送信に失敗しました: ${r.error}`);
+  // 失敗時のURLはリダイレクトに載せず(履歴やログに残るため)、この応答で一度だけ表示する
+  return r.ok ? go(c, '/admin/invites', `${email} に招待メールを送信しました`) : invitesPage(c, { url, error: r.error ?? '' });
 }
 admin2.post('/admin/invites/admin', async (c) => { const f = await c.req.parseBody(); const email = String(f.email ?? '').trim(); if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) return go(c, '/admin/invites', undefined, 'メールアドレスが不正です'); return issueAdminInvite(c, email); });
 admin2.post('/admin/invites/admin/:id/resend', async (c) => { const r = await c.env.DB.prepare("SELECT email FROM admin_invites WHERE id=? AND status IN ('pending','expired')").bind(c.req.param('id')).first<{ email: string }>(); if (!r) return go(c, '/admin/invites', undefined, '再送できません'); return issueAdminInvite(c, r.email, c.req.param('id')); });

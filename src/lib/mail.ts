@@ -137,7 +137,8 @@ export async function sendLogged(env: Bindings, accountId: string | null, mail: 
   const rec = (status: string, err: string | null) => retryOf
     ? env.DB.prepare("UPDATE mail_log SET status=?, error=?, attempts=attempts+1, sent_at=CASE WHEN ?='sent' THEN datetime('now') ELSE sent_at END WHERE id=?").bind(status, err, status, retryOf).run()
     : env.DB.prepare("INSERT INTO mail_log(account_id,to_address,subject,kind,status,attempts,error,payload,sent_at) VALUES(?,?,?,?,?,1,?,?,CASE WHEN ?='sent' THEN datetime('now') END)")
-      .bind(acc?.id ?? null, mail.to.join(', '), mail.subject, kind, status, err, JSON.stringify({ text: mail.text, html: mail.html, fromName: mail.fromName }).slice(0, 60000), status).run();
+      .bind(acc?.id ?? null, mail.to.join(', '), mail.subject, kind, status, err, // 管理者招待の本文は1回限りのURLを含むので保存しない(再送は招待ページから)
+        kind === 'admin_invite' ? null : JSON.stringify({ text: mail.text, html: mail.html, fromName: mail.fromName }).slice(0, 60000), status).run();
   if (!acc) { await rec('failed', '送信アカウントが設定されていません'); return { ok: false, error: '送信アカウントが設定されていません' }; }
   try { await deliver(env, acc.secret_enc, { ...mail, from: acc.from_address }); await rec('sent', null); return { ok: true }; }
   catch (e) { const msg = e instanceof Error ? e.message : String(e); await rec('failed', msg.slice(0, 500)); return { ok: false, error: msg }; }
@@ -146,6 +147,7 @@ export async function sendLogged(env: Bindings, accountId: string | null, mail: 
 export async function retryMail(env: Bindings, logId: number): Promise<{ ok: boolean; error?: string }> {
   const r = await env.DB.prepare("SELECT * FROM mail_log WHERE id=? AND status='failed'").bind(logId).first<{ account_id: string | null; to_address: string; subject: string; kind: string; payload: string | null }>();
   if (!r) return { ok: false, error: '再試行できる送信ログがありません' };
+  if (r.kind === 'admin_invite') return { ok: false, error: '管理者招待は「招待」ページの再送を使ってください' };
   const p = r.payload ? JSON.parse(r.payload) as { text?: string; html?: string; fromName?: string } : {};
   return sendLogged(env, r.account_id, { to: r.to_address.split(', '), subject: r.subject, text: p.text, html: p.html, fromName: p.fromName }, r.kind, logId);
 }

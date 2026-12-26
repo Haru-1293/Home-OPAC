@@ -93,7 +93,8 @@ export async function finishOidc(env: Bindings, reqUrl: string, code: string, st
   const email = typeof payload.email === 'string' ? payload.email : (typeof payload.preferred_username === 'string' && payload.preferred_username.includes('@') ? payload.preferred_username : null);
   let verified = false;
   if (row.provider === 'google') verified = payload.email_verified === true || payload.email_verified === 'true';
-  else verified = payload.xms_edov === true || payload.xms_edov === '1' || payload.tid === MS_CONSUMER_TID;
+  // xms_edov は email クレームの検証結果。preferred_username で代用した値には適用しない
+  else verified = payload.tid === MS_CONSUMER_TID || (typeof payload.email === 'string' && (payload.xms_edov === true || payload.xms_edov === '1'));
   return { purpose: row.purpose, userId: row.user_id, inviteCode: row.invite_code, adminTokenHash: row.admin_token_hash, returnTo: safeReturn(row.return_to),
     claims: { iss: payload.iss, sub: payload.sub, email, emailVerified: verified, name: typeof payload.name === 'string' ? payload.name : null, provider: row.provider } };
 }

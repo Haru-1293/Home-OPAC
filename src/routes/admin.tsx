@@ -214,7 +214,7 @@ admin.get('/admin/register', async (c) => {
 
 // ================= 書籍一覧 =================
 admin.get('/admin/catalog', async (c) => {
-  const q = (c.req.query('q') || '').trim().slice(0, 100), page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
+  const q = (c.req.query('q') || '').trim().slice(0, 100), page = Math.min(100_000, Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1));
   // instr を使う(D1の LIKE はパターンが50バイトまで)
   const cols = ['m.title', 'm.authors', 'm.isbn13', 'm.jan'];
   const where = q ? 'WHERE (' + cols.map((x) => `instr(lower(COALESCE(${x},'')), lower(?))>0`).join(' OR ') + ')' : '';
