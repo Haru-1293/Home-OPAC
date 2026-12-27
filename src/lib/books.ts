@@ -24,20 +24,26 @@ const tagAll = (xml: string, tag: string): string[] => {
   return out;
 };
 
-/** openBD (https://openbd.jp/) */
-export async function fromOpenBD(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
-  const t = await fetchText(`https://api.openbd.jp/v1/get?isbn=${isbn}`, 'openBD', report);
-  if (!t) return null;
+/** openBD (https://openbd.jp/) はカンマ区切りで複数のISBNを1回で問い合わせできる(応答は指定順、該当なしはnull) */
+type OpenBdEntry = { summary?: Record<string, string>; onix?: any } | null;
+async function fetchOpenBD(isbns: string[], report: string[]): Promise<OpenBdEntry[]> {
+  const t = await fetchText(`https://api.openbd.jp/v1/get?isbn=${isbns.join(',')}`, 'openBD', report);
+  if (!t) return [];
+  try { const j = JSON.parse(t); return Array.isArray(j) ? j : []; } catch { return []; }
+}
+function parseOpenBD(entry: OpenBdEntry | undefined): Partial<BiblioData> | null {
   try {
-    const j = JSON.parse(t) as ({ summary?: Record<string, string>; onix?: any } | null)[];
-    const s = j?.[0]?.summary; if (!s) return null;
+    const s = entry?.summary; if (!s) return null;
     const d: Partial<BiblioData> = { title: [s.title, s.volume].filter(Boolean).join(' ').trim(), authors: (s.author || '').trim(), publisher: s.publisher || '', series: s.series || undefined, coverUrl: s.cover || undefined, source: 'openBD' };
     const pd = s.pubdate; if (pd) d.pubDate = /^\d{8}$/.test(pd) ? `${pd.slice(0, 4)}-${pd.slice(4, 6)}-${pd.slice(6)}` : pd;
-    try { const x = j[0]!.onix; d.titleKana = x?.DescriptiveDetail?.TitleDetail?.TitleElement?.TitleText?.collationkey || undefined;
+    try { const x = entry!.onix; d.titleKana = x?.DescriptiveDetail?.TitleDetail?.TitleElement?.TitleText?.collationkey || undefined;
       const text = x?.CollateralDetail?.TextContent?.[0]?.Text; if (text) d.description = String(text).slice(0, 2000);
       const subj = x?.DescriptiveDetail?.Subject; const ndc = Array.isArray(subj) ? subj.find((q: any) => q.SubjectSchemeIdentifier === '40' /* NDC。78はCコードなので使わない */) : null; if (ndc?.SubjectCode) d.ndc = ndc.SubjectCode; } catch { /* 任意項目 */ }
     return d;
   } catch { return null; }
+}
+export async function fromOpenBD(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
+  return parseOpenBD((await fetchOpenBD([isbn], report))[0]);
 }
 /** 国立国会図書館サーチ OpenSearch。出典: 国立国会図書館サーチ */
 export async function fromNdl(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
@@ -61,21 +67,50 @@ export async function fromGoogle(isbn: string, report: string[] = [], apiKey?: s
   } catch { return null; }
 }
 
+type Source = Partial<BiblioData> | null;
 /** 複数取得元を優先順位(openBD > NDL > Google Books)でマージ */
-export async function lookupIsbn(raw: string, report: string[] = [], googleKey?: string): Promise<BiblioData | null> {
-  const isbn = normalizeIsbn(raw); if (!isbn) return null;
-  const sources = [['openBD', fromOpenBD], ['国立国会図書館', fromNdl], ['Google Books', (i: string, r: string[]) => fromGoogle(i, r, googleKey)]] as const;
-  const rs = await Promise.all(sources.map(async ([name, from]) => {
-    const own: string[] = [];
-    const d = await from(isbn, own);
-    if (!d?.title) report.push(own[0] ?? `${name}: 該当なし`);
-    return d;
-  }));
+function mergeSources(isbn: string, rs: Source[], report: string[]): BiblioData | null {
   const found = rs.filter((x): x is Partial<BiblioData> => !!x && !!x.title);
   if (!found.length) { console.warn('書誌を取得できません', isbn, report.join(' / ')); return null; }
   const pick = <K extends keyof BiblioData>(k: K) => found.map((f) => f[k]).find((v) => v !== undefined && v !== '') as BiblioData[K] | undefined;
   return { isbn13: isbn, title: pick('title')!, titleKana: pick('titleKana'), subtitle: pick('subtitle'), authors: pick('authors') || '', publisher: pick('publisher') || '', pubDate: pick('pubDate'),
     series: pick('series'), ndc: pick('ndc'), subjects: pick('subjects'), description: pick('description'), coverUrl: pick('coverUrl'), source: [...new Set(found.map((f) => f.source))].join(' + ') };
+}
+async function askSource(name: string, report: string[], from: (r: string[]) => Promise<Source>): Promise<Source> {
+  const own: string[] = [];
+  const d = await from(own);
+  if (!d?.title) report.push(own[0] ?? `${name}: 該当なし`);
+  return d;
+}
+
+/**
+ * 1回の呼び出しで調べる冊数の上限。無料プランの外部通信は1回の呼び出しあたり50回(リダイレクトも1回に数える)。
+ * openBDは全冊まとめて1回、国立国会図書館とGoogle Booksは1冊ずつなので 1 + 2×10 = 21回。すべて1段転送されても41回で収まる
+ */
+export const LOOKUP_BATCH_MAX = 10;
+export interface Lookup { data: BiblioData | null; report: string[] }
+
+/** 正規化済みISBNをまとめて調べる(呼び出し側で LOOKUP_BATCH_MAX 以下にする) */
+export async function lookupIsbns(isbns: string[], googleKey?: string): Promise<Map<string, Lookup>> {
+  const list = [...new Set(isbns)].slice(0, LOOKUP_BATCH_MAX), out = new Map<string, Lookup>();
+  if (!list.length) return out;
+  const bdReport: string[] = [], bd = await fetchOpenBD(list, bdReport);
+  // 応答ヘッダ待ちの同時接続は6本までなので、3冊(×2取得元)ずつ進める。待ち行列に並ぶ時間で時間切れにしないため
+  for (let i = 0; i < list.length; i += 3) {
+    await Promise.all(list.slice(i, i + 3).map(async (isbn, k) => {
+      const report: string[] = [], openbd = parseOpenBD(bd[i + k]);
+      if (!openbd?.title) report.push(bdReport[0] ?? 'openBD: 該当なし');
+      const rest = await Promise.all([askSource('国立国会図書館', report, (r) => fromNdl(isbn, r)), askSource('Google Books', report, (r) => fromGoogle(isbn, r, googleKey))]);
+      out.set(isbn, { data: mergeSources(isbn, [openbd, ...rest], report), report });
+    }));
+  }
+  return out;
+}
+export async function lookupIsbn(raw: string, report: string[] = [], googleKey?: string): Promise<BiblioData | null> {
+  const isbn = normalizeIsbn(raw); if (!isbn) return null;
+  const r = (await lookupIsbns([isbn], googleKey)).get(isbn)!;
+  report.push(...r.report);
+  return r.data;
 }
 
 // ---- 書影 ----

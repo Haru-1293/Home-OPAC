@@ -47,7 +47,7 @@ describe('ISBNがない本', () => {
 describe('持っている本の警告', () => {
   it('2冊目は確認してから登録する', async () => {
     const t = await setup(); book(t.raw, 'm1', '9784003101018', '坊っちゃん'); copy(t.raw, 1, 'm1'); t.raw.exec("UPDATE settings SET value='2' WHERE key='next_control_number'");
-    const json = async (body: object) => (await t.call('/admin/catalog/register-one', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'x-csrf-token': 'tok' } })).json() as any;
+    const json = async (item: object) => ((await (await t.call('/admin/catalog/register-batch', { method: 'POST', body: JSON.stringify({ items: [item] }), headers: { 'content-type': 'application/json', 'x-csrf-token': 'tok' } })).json()) as any).results[0];
     expect(await json({ isbn: '9784003101018' })).toMatchObject({ ok: false, owned: 1 });
     const page = await (await t.post('/admin/catalog/register', { isbn: '9784003101018' })).text();
     expect(page).toContain('もう1冊登録する');

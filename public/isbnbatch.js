@@ -1,4 +1,4 @@
-/* ISBN連続登録: カメラ/バーコードリーダー/手入力 → 一覧 → 1冊ずつ登録(管理番号は自動採番) */
+/* ISBN連続登録: カメラ/バーコードリーダー/手入力 → 一覧 → 10冊ずつまとめて登録(管理番号は自動採番) */
 (function () {
   const $ = (id) => document.getElementById(id);
   const list = $('isbnList'); if (!list) return;
@@ -79,13 +79,19 @@
     return true;
   }
   let running = false, focused = null;
-  async function send(r, shelf, tier) {
-    r.st = 'busy'; render();
+  const BATCH = 10; // サーバー側の上限(無料枠の外部通信50回に収まる冊数)と合わせる
+  async function send(part, shelf, tier) {
+    part.forEach((r) => { r.st = 'busy'; }); render();
+    let results = null, error = '通信に失敗しました。「まとめて登録」で再試行できます(登録できていた本は「所蔵済み」になります)';
     try {
-      const res = await fetch('/admin/catalog/register-one', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify({ isbn: r.isbn, shelf_id: shelf, tier, manual_title: r.title || '', again: !!r.again }) });
+      const res = await fetch('/admin/catalog/register-batch', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify({ shelf_id: shelf, tier, items: part.map((r) => ({ isbn: r.isbn, manual_title: r.title || '', again: !!r.again })) }) });
       const j = await res.json();
-      if (j.ok) { done.unshift({ isbn: r.isbn, msg: `${j.control} ${j.title}` }); rows.splice(rows.indexOf(r), 1); } else { r.st = j.need_title ? 'need' : j.owned ? 'owned' : 'ng'; r.msg = j.error || '失敗しました'; }
-    } catch (e) { r.st = 'ng'; r.msg = '通信に失敗しました(再度「まとめて登録」で再試行できます)'; }
+      if (j.ok) results = j.results; else error = j.error || error;
+    } catch (e) { /* 上の文言を表示する */ }
+    part.forEach((r, i) => {
+      const j = results && results[i];
+      if (j && j.ok) { done.unshift({ isbn: r.isbn, msg: `${j.control} ${j.title}` }); rows.splice(rows.indexOf(r), 1); } else { r.st = j && j.need_title ? 'need' : j && j.owned ? 'owned' : 'ng'; r.msg = (j && j.error) || error; }
+    });
     render();
   }
   // named: 名前を入力した行。指定時はその行と、入力待ちの雑誌の行(同じ雑誌なら自動で登録される)を送る
@@ -94,7 +100,10 @@
     const shelf = $('bShelf').value, tier = $('bTier').value;
     if (shelf && !tier) { hint('棚を選んだ場合は段も指定してください'); running = false; render(); return; }
     const queue = named ? [named, ...rows.filter((r) => r !== named && r.st === 'need' && r.isbn.startsWith('491') && named.isbn.startsWith('491'))] : rows.filter((r) => r.st === 'wait' || r.st === 'ng');
-    for (const r of queue) await send(r, shelf, tier);
+    for (let i = 0; i < queue.length; i += BATCH) {
+      if (queue.length > BATCH) hint(`登録しています… ${i} / ${queue.length}冊`);
+      await send(queue.slice(i, i + BATCH), shelf, tier);
+    }
     running = false; render(); hint('登録処理が終わりました。失敗した行は「まとめて登録」で再試行できます。');
   }
   $('isbnGo').addEventListener('click', () => go());

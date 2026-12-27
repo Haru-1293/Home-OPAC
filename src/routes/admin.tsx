@@ -11,7 +11,7 @@ import { PAGE_SIZE, Pager } from '../views/pager';
 import { formatControl, parseControl, controlDigits } from '../lib/control';
 import { code128Svg } from '../lib/code128';
 import { qrSvg } from '../lib/qr';
-import { lookupIsbn } from '../lib/books';
+import { lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup } from '../lib/books';
 import { normalizeIsbn } from '../lib/isbn';
 import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
@@ -243,7 +243,7 @@ admin.get('/admin/catalog', async (c) => {
     <Page><h1 class="pt">書籍一覧</h1><p class="hrow"><a href="/admin">← 管理機能</a><a href="/admin/register">本の登録</a></p>
       <form method="get" class="hrow" style="margin:0 0 12px"><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
       <p class="meta">{total}件(新着順)</p>
-      <div class="tablewrap"><table class="t"><thead><tr><th>書名</th><th>著者</th><th>ISBN / JAN</th><th>所蔵</th><th></th></tr></thead><tbody>
+      <div class="tablewrap"><table class="t books"><thead><tr><th>書名</th><th>著者</th><th>ISBN / JAN</th><th>所蔵</th><th></th></tr></thead><tbody>
         {rows.length === 0 && <tr><td colspan={5} class="muted">該当する本がありません。</td></tr>}
         {rows.map((r) => <tr><td><a href={`/books/${r.id}`}>{r.title}</a></td><td>{r.authors}</td><td>{r.isbn13}</td><td>{r.n}冊</td><td><a class="secondary small" href={`/admin/books/${r.id}`}>所蔵一覧・編集</a></td></tr>)}</tbody></table></div>
       <Pager page={page} total={total} href={(p) => `/admin/catalog?q=${encodeURIComponent(q)}&page=${p}`} />
@@ -272,7 +272,7 @@ export async function registerItem(db: D1Database, manifestationId: string, cont
   return { ok: true, control: n };
 }
 /** ISBN(または雑誌のJAN)から書誌を用意して所蔵を1件登録(フォーム登録・連続登録で共用) */
-async function registerByIsbn(db: D1Database, googleKey: string | undefined, f: { isbn: string; control?: string; shelf_id?: string; tier?: string | number; manual_title?: string; again?: boolean }): Promise<{ ok: true; control: number; mid: string; title: string } | { ok: false; error: string; need_title?: boolean; owned?: number }> {
+async function registerByIsbn(db: D1Database, googleKey: string | undefined, f: { isbn: string; control?: string; shelf_id?: string; tier?: string | number; manual_title?: string; again?: boolean }, prefetched?: Map<string, Lookup>): Promise<{ ok: true; control: number; mid: string; title: string } | { ok: false; error: string; need_title?: boolean; owned?: number }> {
   const mag = parseMagazineJan(String(f.isbn ?? ''));
   const isbn = mag ? '' : normalizeIsbn(String(f.isbn ?? '')); if (!mag && !isbn) return { ok: false, error: 'ISBNが正しくありません(10桁/13桁・チェックディジットを検証しています)' };
   const ctlRaw = String(f.control ?? '').trim(); const ctl = ctlRaw ? parseControl(ctlRaw) : null;
@@ -284,8 +284,9 @@ async function registerByIsbn(db: D1Database, googleKey: string | undefined, f: 
     mid = issue.id;
   } else if (isbn) mid = (await db.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(isbn).first<{ id: string }>())?.id ?? null;
   if (!mid && isbn) {
-    const report: string[] = [];
-    const b = await lookupIsbn(isbn, report, googleKey);
+    let found = prefetched?.get(isbn);
+    if (!found) { const report: string[] = []; found = { data: await lookupIsbn(isbn, report, googleKey), report }; }
+    const b = found.data, report = found.report;
     if (b) mid = await upsertManifestation(db, b);
     else if (String(f.manual_title ?? '').trim()) mid = await upsertManifestation(db, { isbn13: isbn, title: String(f.manual_title).trim().slice(0, 200), authors: '', publisher: '', source: '手入力' });
     else return { ok: false, need_title: true, error: `書誌を取得できませんでした(${report.join(' / ')})。書名を手入力して登録できます` };
@@ -357,13 +358,28 @@ admin.post('/admin/books/:id/items', async (c) => {
   await audit(db, c.get('user'), 'item_register', id, { control: r.control, via: 'add_copy' });
   return go(c, back, `${formatControl(r.control)} を追加しました`);
 });
-/** 連続登録(カメラ/リーダー)から1冊ずつ呼ばれるJSON API。管理番号は自動採番 */
-admin.post('/admin/catalog/register-one', async (c) => {
-  const u = c.get('user')!; let f: any; try { f = await c.req.json(); } catch { return c.json({ ok: false, error: '不正なリクエストです' }, 400); }
-  const r = await registerByIsbn(c.env.DB, c.env.GOOGLE_BOOKS_API_KEY, { isbn: String(f.isbn ?? ''), shelf_id: String(f.shelf_id ?? ''), tier: f.tier ? String(f.tier) : '', manual_title: String(f.manual_title ?? ''), again: f.again === true });
-  if (!r.ok) return c.json(r, 200);
-  await audit(c.env.DB, u, 'item_register', r.mid, { control: r.control, via: 'batch' });
-  return c.json({ ok: true, control: formatControl(r.control), title: r.title });
+/** まだ書誌がないISBNだけを外部へまとめて問い合わせる */
+async function prefetchBooks(db: D1Database, googleKey: string | undefined, isbns: string[]): Promise<Map<string, Lookup>> {
+  const want = [...new Set(isbns.filter(Boolean))]; if (!want.length) return new Map();
+  const have = new Set((await db.prepare(`SELECT isbn13 FROM manifestations WHERE isbn13 IN (${want.map(() => '?').join(',')})`).bind(...want).all<{ isbn13: string }>()).results.map((x) => x.isbn13));
+  return lookupIsbns(want.filter((x) => !have.has(x)), googleKey);
+}
+/** 連続登録(カメラ/リーダー)から最大 LOOKUP_BATCH_MAX 冊ずつ呼ばれるJSON API。管理番号は自動採番。結果は送った順 */
+admin.post('/admin/catalog/register-batch', async (c) => {
+  const u = c.get('user')!, db = c.env.DB; let f: any; try { f = await c.req.json(); } catch { return c.json({ ok: false, error: '不正なリクエストです' }, 400); }
+  const items: any[] = Array.isArray(f?.items) ? f.items : [];
+  if (!items.length || items.length > LOOKUP_BATCH_MAX) return c.json({ ok: false, error: `1回に登録できるのは1〜${LOOKUP_BATCH_MAX}冊です` }, 400);
+  const found = await prefetchBooks(db, c.env.GOOGLE_BOOKS_API_KEY, items.map((x) => normalizeIsbn(String(x?.isbn ?? '')) ?? ''));
+  const results: object[] = [];
+  for (const it of items) {
+    try {
+      const r = await registerByIsbn(db, c.env.GOOGLE_BOOKS_API_KEY, { isbn: String(it?.isbn ?? ''), shelf_id: String(f.shelf_id ?? ''), tier: f.tier ? String(f.tier) : '', manual_title: String(it?.manual_title ?? ''), again: it?.again === true }, found);
+      if (!r.ok) { results.push(r); continue; }
+      await audit(db, u, 'item_register', r.mid, { control: r.control, via: 'batch' });
+      results.push({ ok: true, control: formatControl(r.control), title: r.title });
+    } catch (e) { console.error('連続登録に失敗', e); results.push({ ok: false, error: '登録できませんでした。もう一度お試しください' }); }
+  }
+  return c.json({ ok: true, results });
 });
 admin.get('/admin/books/:id', async (c) => {
   const id = c.req.param('id'), csrf = c.get('csrf');
@@ -468,13 +484,15 @@ admin.get('/admin/bookmarks/print', async (c) => {
 });
 
 // ================= CSV一括登録 =================
+// 無料プランはCPU時間が1回の呼び出しあたり10msのため、読み込む行数と画面に出す行数を抑える
+const IMPORT_MAX_ROWS = 1000, IMPORT_SHOW_ROWS = 200;
 admin.get('/admin/import', async (c) => {
   const jobs = (await c.env.DB.prepare('SELECT * FROM import_jobs ORDER BY created_at DESC LIMIT 10').all<any>()).results; const csrf = c.get('csrf');
   return AL(c, 'CSV一括登録', (
     <Page><h1 class="pt">CSV一括登録</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
       <div class="box sans"><form method="post" action="/admin/import" enctype="multipart/form-data" class="stack"><Csrf token={csrf} />
         <label class="f">CSVファイル(UTF-8。最低必須列: 管理番号, ISBN)<input type="file" name="file" accept=".csv,text/csv" required /></label>
-        <p class="muted" style="font-size:12px">1行目は見出し(管理番号,ISBN)。既存の所蔵と管理番号が競合する行は保留され、既存データは変更されません。保留行は新しい番号を自動連番または手入力で割り当てられます。大量件数は分割して処理します。</p>
+        <p class="muted" style="font-size:12px">1行目は見出し(管理番号,ISBN)。既存の所蔵と管理番号が競合する行は保留され、既存データは変更されません。保留行は新しい番号を自動連番または手入力で割り当てられます。1ファイル{IMPORT_MAX_ROWS}行まで。登録は10行ずつ自動で分けて処理します。</p>
         <div><button class="primary" type="submit">検証して開始</button></div></form></div>
       <h2 class="section-title">最近のジョブ</h2><div class="tablewrap"><table class="t"><thead><tr><th>日時</th><th>全件</th><th>完了</th><th>保留</th><th>失敗</th><th></th></tr></thead><tbody>{jobs.map((j) => <tr><td>{j.created_at}</td><td>{j.total}</td><td>{j.done}</td><td>{j.held}</td><td>{j.failed}</td><td><a class="secondary small" href={`/admin/import/${j.id}`}>開く</a></td></tr>)}</tbody></table></div>
     </Page>));
@@ -487,7 +505,7 @@ admin.post('/admin/import', async (c) => {
   const head = rows[0].map((h) => h.trim().toLowerCase());
   const ci = head.findIndex((h) => ['管理番号', 'control', 'control_number', 'id'].includes(h)), ii = head.findIndex((h) => ['isbn', 'isbn13'].includes(h));
   if (ci < 0 || ii < 0) return go(c, '/admin/import', undefined, '見出し行に「管理番号」と「ISBN」の列が必要です');
-  const data = rows.slice(1); if (data.length > 5000) return go(c, '/admin/import', undefined, '1回の取り込みは5000行までです');
+  const data = rows.slice(1); if (data.length > IMPORT_MAX_ROWS) return go(c, '/admin/import', undefined, `1回の取り込みは${IMPORT_MAX_ROWS}行までです。ファイルを分けてください`);
   const jid = uuid(), u = c.get('user')!;
   await c.env.DB.prepare('INSERT INTO import_jobs(id,created_by,total) VALUES(?,?,?)').bind(jid, u.id, data.length).run();
   const seen = new Set<number>(); const stmts: D1PreparedStatement[] = []; let held = 0, failed = 0;
@@ -511,14 +529,16 @@ admin.post('/admin/import', async (c) => {
 admin.get('/admin/import/:id', async (c) => {
   const id = c.req.param('id'), csrf = c.get('csrf');
   const j = await c.env.DB.prepare('SELECT * FROM import_jobs WHERE id=?').bind(id).first<any>(); if (!j) return c.text('not found', 404);
-  const rows = (await c.env.DB.prepare('SELECT * FROM import_rows WHERE job_id=? ORDER BY line_no LIMIT 1000').bind(id).all<any>()).results;
-  const pending = rows.some((r) => r.state === 'pending');
+  const rows = (await c.env.DB.prepare("SELECT * FROM import_rows WHERE job_id=? ORDER BY CASE state WHEN 'held' THEN 0 WHEN 'failed' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END, line_no LIMIT ?").bind(id, IMPORT_SHOW_ROWS).all<any>()).results;
+  // 表は一部の行だけなので、残りの有無は全行から数える
+  const pending = !!await c.env.DB.prepare("SELECT 1 FROM import_rows WHERE job_id=? AND state='pending' LIMIT 1").bind(id).first();
   return AL(c, 'CSV一括登録', (
     <Page><p class="sans"><a href="/admin/import" style="text-decoration:underline">← CSV一括登録</a></p><h1 class="pt">取り込みジョブ</h1>
       <div class="box sans" id="job" data-job={id} data-csrf={csrf} data-pending={pending ? '1' : '0'}><div id="progress">全{j.total}件 / 完了{j.done} / 保留{j.held} / 失敗{j.failed}</div>
         <progress id="bar" max={j.total} value={j.done + j.held + j.failed} style="width:100%"></progress>
         {pending && <button class="primary" id="runBtn" type="button">登録を実行(分割処理)</button>}
         <div id="runMsg" class="muted" role="status"></div></div>
+      {j.total > rows.length && <p class="muted sans">{j.total}件のうち{rows.length}件を表示しています(保留・失敗の行が先頭です)。</p>}
       <div class="tablewrap"><table class="t"><thead><tr><th>行</th><th>管理番号</th><th>ISBN</th><th>状態</th><th>メッセージ</th><th></th></tr></thead><tbody>
         {rows.map((r) => <tr><td>{r.line_no}</td><td>{r.control_number ? formatControl(r.control_number) : ''}</td><td>{r.isbn ?? ''}</td><td>{r.state === 'done' ? <span class="badge">完了</span> : r.state === 'held' ? <span class="badge loan">保留</span> : r.state === 'failed' ? <span class="badge bad">失敗</span> : <span class="badge gray">待機</span>}</td><td>{r.message ?? ''}</td>
           <td>{r.state === 'held' && <form method="post" action={`/admin/import/${id}/resolve`} class="hrow"><Csrf token={csrf} /><input type="hidden" name="row" value={r.id} /><input type="text" name="number" placeholder="新しい番号(空欄=自動)" style="width:160px" aria-label="新しい管理番号" /><button class="secondary small" type="submit">番号を変更</button></form>}</td></tr>)}</tbody></table></div>
@@ -536,15 +556,18 @@ admin.post('/admin/import/:id/resolve', async (c) => {
   await db.batch([db.prepare("UPDATE import_rows SET control_number=?, state='pending', message='新しい番号に変更' WHERE id=?").bind(n, Number(f.row)), db.prepare("UPDATE import_jobs SET held=held-1 WHERE id=?").bind(id)]);
   return go(c, '/admin/import/' + id, `${formatControl(n)} に変更しました。「登録を実行」で続行できます`);
 });
-/** 分割実行: 1回あたり少数行のみ処理(Workersのサブリクエスト/実行時間制限対策) */
+/** 分割実行: 1回あたり LOOKUP_BATCH_MAX 行まで(外部通信は最大21回、D1の問い合わせは無料枠の1,000回に対して100回前後) */
 admin.post('/admin/api/import/:id/step', async (c) => {
   const id = c.req.param('id'), db = c.env.DB;
-  const rows = (await db.prepare("SELECT * FROM import_rows WHERE job_id=? AND state='pending' ORDER BY line_no LIMIT 3").bind(id).all<any>()).results;
+  const rows = (await db.prepare("SELECT * FROM import_rows WHERE job_id=? AND state='pending' ORDER BY line_no LIMIT ?").bind(id, LOOKUP_BATCH_MAX).all<any>()).results;
+  const found = await prefetchBooks(db, c.env.GOOGLE_BOOKS_API_KEY, rows.map((r) => r.isbn));
   for (const r of rows) {
     try {
       let mid = (await db.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(r.isbn).first<{ id: string }>())?.id ?? null;
-      if (!mid) { const b = await lookupIsbn(r.isbn, [], c.env.GOOGLE_BOOKS_API_KEY); if (!b) { await db.prepare("UPDATE import_rows SET state='failed', message=? WHERE id=?").bind('書誌を取得できませんでした(後で書誌・所蔵管理から手入力登録できます)', r.id).run(); await db.prepare('UPDATE import_jobs SET failed=failed+1 WHERE id=?').bind(id).run(); continue; } mid = await upsertManifestation(db, b); }
-      const res = await registerItem(db, mid, r.control_number, null, null);
+      if (!mid) { const b = found.has(r.isbn) ? found.get(r.isbn)!.data : await lookupIsbn(r.isbn, [], c.env.GOOGLE_BOOKS_API_KEY); if (!b) { await db.prepare("UPDATE import_rows SET state='failed', message=? WHERE id=?").bind('書誌を取得できませんでした(後で書誌・所蔵管理から手入力登録できます)', r.id).run(); await db.prepare('UPDATE import_jobs SET failed=failed+1 WHERE id=?').bind(id).run(); continue; } mid = await upsertManifestation(db, b); }
+      // 前回の実行が途中で切れて所蔵だけ作られていた行は、そのまま完了にする
+      const made = await db.prepare('SELECT 1 FROM items WHERE control_number=? AND manifestation_id=?').bind(r.control_number, mid).first();
+      const res = made ? { ok: true as const } : await registerItem(db, mid, r.control_number, null, null);
       if (res.ok) { await db.prepare("UPDATE import_rows SET state='done', message=NULL WHERE id=?").bind(r.id).run(); await db.prepare('UPDATE import_jobs SET done=done+1 WHERE id=?').bind(id).run(); }
       else { await db.prepare("UPDATE import_rows SET state='held', message=? WHERE id=?").bind(res.error, r.id).run(); await db.prepare('UPDATE import_jobs SET held=held+1 WHERE id=?').bind(id).run(); }
     } catch (e) { await db.prepare("UPDATE import_rows SET state='failed', message=? WHERE id=?").bind(String(e instanceof Error ? e.message : e).slice(0, 200), r.id).run(); await db.prepare('UPDATE import_jobs SET failed=failed+1 WHERE id=?').bind(id).run(); }

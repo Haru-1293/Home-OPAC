@@ -38,11 +38,11 @@ member.get('/my-library', async (c) => {
     <Page>
       <h1 class="pt">マイライブラリ</h1>
       <h2 class="section-title" id="loans">貸出中の本</h2>
-      {loans.length === 0 ? <p class="sans muted">貸出中の本はありません。</p> : <div class="tablewrap"><table class="t"><thead><tr><th>管理番号</th><th>書名</th><th>返却期限</th><th>延長回数</th><th></th></tr></thead><tbody>
+      {loans.length === 0 ? <p class="sans muted">貸出中の本はありません。</p> : <div class="tablewrap"><table class="t myloans"><thead><tr><th>管理番号</th><th>書名</th><th>返却期限</th><th>延長回数</th><th></th></tr></thead><tbody>
         {loans.map((l) => <tr><td>{formatControl(l.control_number)}</td><td>{l.mid ? <a href={`/books/${l.mid}`}>{l.title}</a> : l.title}</td><td>{l.due_date} {l.due_date < today && <span class="badge bad">期限超過</span>}</td><td>{l.renewals}</td>
           <td><form method="post" action={`/my-library/renew/${l.control_number}`}><Csrf token={csrf} /><button class="secondary small" type="submit">延長する</button></form></td></tr>)}</tbody></table></div>}
       <h2 class="section-title" id="reservations">予約した本</h2>
-      {resv.length === 0 ? <p class="sans muted">予約はありません。</p> : <div class="tablewrap"><table class="t"><tbody>
+      {resv.length === 0 ? <p class="sans muted">予約はありません。</p> : <div class="tablewrap"><table class="t myresv"><tbody>
         {resv.map((r) => <tr><td><a href={`/books/${r.mid}`}>{r.title}</a></td><td>{r.status === 'ready' ? <span class="badge">受取可能</span> : <span class="badge loan">待ち順 {r.ahead + 1} 番目</span>}</td>
           <td><form method="post" action={`/my-library/reservations/${r.id}/cancel`}><Csrf token={csrf} /><button class="secondary small" type="submit">取り消す</button></form></td></tr>)}</tbody></table></div>}
       <h2 class="section-title" id="card">貸出カード</h2>
@@ -64,7 +64,7 @@ member.get('/my-library', async (c) => {
         <label class="f">ISBN・雑誌の番号<input type="text" name="isbn" id="wishIsbn" autocomplete="off" required placeholder="978-4-..." /></label><label class="f">メモ<input type="text" name="memo" maxlength={200} /></label>
         <label class="f">優先度<select name="priority"><option value="1">高</option><option value="2" selected>中</option><option value="3">低</option></select></label><button class="primary" type="submit">追加</button></form>
       <p class="notice">未所有の本を保存する個人リストです。登録しても蔵書(所蔵)にはならず、購入リクエストにもなりません。</p>
-      {wish.length > 0 && <div class="tablewrap"><table class="t"><tbody>{wish.map((w) => <tr><td><img src={`/cover/${w.mid}`} alt="" width="42" height="60" style="object-fit:cover" loading="lazy" /></td>
+      {wish.length > 0 && <div class="tablewrap"><table class="t mywish"><tbody>{wish.map((w) => <tr><td><img src={`/cover/${w.mid}`} alt="" width="42" height="60" style="object-fit:cover" loading="lazy" /></td>
         <td><strong>{w.title}</strong><br /><span class="muted">{w.authors}{w.isbn13 ? ` / ${w.isbn13}` : ''}</span>{w.owned > 0 && <> <a class="badge" href={`/books/${w.mid}`}>蔵書あり</a></>}</td>
         <td><form method="post" action={`/my-library/wishlist/${w.id}/update`} class="hrow"><Csrf token={csrf} /><select name="priority" aria-label="優先度">{[1, 2, 3].map((p) => <option value={p} selected={w.priority === p}>{pr[p]}</option>)}</select><input type="text" name="memo" value={w.memo} maxlength={200} aria-label="メモ" /><button class="secondary small" type="submit">保存</button></form></td>
         <td><form method="post" action={`/my-library/wishlist/${w.id}/delete`}><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></td></tr>)}</tbody></table></div>}

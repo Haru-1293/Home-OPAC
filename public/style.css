@@ -148,6 +148,35 @@ form.lend{margin-top:6px}
   .t.loans tr{border-bottom:1px solid var(--line);padding:8px 0}
   .loans td:nth-child(5)::before{content:"貸出日 ";color:var(--muted)}
   .loans td:nth-child(5):empty{display:none}
+  /* 書籍一覧は1冊ずつ縦に並べ、書名を画面の幅いっぱいに使う */
+  .books,.books tbody,.books tr,.books td{display:block}
+  .books thead{display:none}
+  .tablewrap table.books td{border:0;padding:2px 12px;min-width:0}
+  .tablewrap table.books tr{display:flex;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
+  .tablewrap table.books td:first-child{flex:0 0 100%;font-size:15px;font-weight:600}
+  .tablewrap table.books td:nth-child(2){flex:0 0 100%}
+  .tablewrap table.books td:nth-child(3){color:var(--muted);font-size:12px}
+  .tablewrap table.books td:nth-child(4){font-size:12px}
+  .tablewrap table.books td:nth-child(5){margin-left:auto}
+  .tablewrap table.books td:empty{display:none}
+  .tablewrap table.books td[colspan]{flex:0 0 100%;font-weight:400}
+  /* マイ本棚の貸出中・予約・気になった本も同じく縦に並べる */
+  .myloans,.myloans tbody,.myresv,.myresv tbody,.mywish,.mywish tbody{display:block}
+  .myloans thead{display:none}
+  .tablewrap table.myloans tr,.tablewrap table.myresv tr{display:flex;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
+  .tablewrap table.myloans td,.tablewrap table.myresv td,.tablewrap table.mywish td{display:block;border:0;padding:2px 12px;min-width:0}
+  .tablewrap table.myloans td:nth-child(2),.tablewrap table.myresv td:first-child{order:-1;flex:0 0 100%;font-size:15px;font-weight:600}
+  .tablewrap table.myloans td:first-child{color:var(--muted);font-size:12px}
+  .tablewrap table.myloans td:nth-child(3)::before{content:"返却期限 ";color:var(--muted)}
+  .tablewrap table.myloans td:nth-child(4)::before{content:"延長 ";color:var(--muted)}
+  .tablewrap table.myloans td:nth-child(4)::after{content:"回";color:var(--muted)}
+  .tablewrap table.myloans td:last-child,.tablewrap table.myresv td:last-child{margin-left:auto}
+  .tablewrap table.t.myloans td:last-child,.tablewrap table.t.myresv td:last-child{min-width:0}
+  .tablewrap table.mywish tr{display:grid;grid-template-columns:auto minmax(0,1fr);border-bottom:1px solid var(--line);padding:10px 0}
+  .tablewrap table.mywish td:nth-child(n+3){grid-column:1/-1;padding-top:8px}
+  .mywish form.hrow{flex-wrap:nowrap}
+  .mywish form.hrow select{width:auto;flex:none}
+  .mywish form.hrow input[type=text]{flex:1;min-width:0}
 }
 
 /* トップ */
