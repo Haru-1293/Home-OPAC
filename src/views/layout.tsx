@@ -20,6 +20,13 @@ export function Layout(p: LayoutProps) {
         <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
         <title>{p.title} | {name}</title>
         <meta name="csrf" content={p.csrf} />
+        <meta name="theme-color" content="#1f4e79" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-title" content={name} />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
         <link rel="stylesheet" href="/vendor/bootstrap.min.css" />
         <link rel="stylesheet" href="/style.css" />
       </head>

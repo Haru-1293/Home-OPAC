@@ -175,6 +175,15 @@ pub.get('/cover/:id', async (c) => {
   return res;
 });
 
+// ---------- ホーム画面への追加 ----------
+pub.get('/manifest.webmanifest', (c) => {
+  const name = c.env.APP_NAME || '私の図書室';
+  const icon = (file: string, size: number, purpose: string) => ({ src: `/icons/${file}`, sizes: `${size}x${size}`, type: 'image/png', purpose });
+  return new Response(JSON.stringify({ name, short_name: name, lang: 'ja', start_url: '/', scope: '/', display: 'standalone', background_color: '#f5f6f8', theme_color: '#1f4e79',
+    icons: [icon('icon-192.png', 192, 'any'), icon('icon-512.png', 512, 'any'), icon('icon-512.png', 512, 'maskable')] }),
+    { headers: { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
+});
+
 // ---------- QR遷移 ----------
 pub.get('/i/:code', async (c) => {
   const n = parseControl(c.req.param('code'));

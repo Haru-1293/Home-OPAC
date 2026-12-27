@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#1f4e79"/>
+  <!-- 棚に並んだ本。maskable でも欠けないよう中央 70% に収める -->
+  <rect x="134" y="152" width="54" height="208" rx="6" fill="#fff"/>
+  <rect x="200" y="124" width="54" height="236" rx="6" fill="#cfe0f1"/>
+  <rect x="266" y="172" width="54" height="188" rx="6" fill="#fff"/>
+  <rect x="334" y="164" width="44" height="200" rx="6" fill="#e8c372" transform="rotate(-13 356 264)"/>
+  <rect x="112" y="368" width="288" height="20" rx="4" fill="#fff"/>
+</svg>

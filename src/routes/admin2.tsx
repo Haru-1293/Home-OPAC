@@ -3,7 +3,7 @@ import type { AppEnv } from '../env';
 import { Page, Csrf, fmtDate } from '../views/layout';
 import { AL, go } from './admin';
 import { requireAdmin } from '../middleware';
-import { audit, getSetting, setSetting, addMs, ts } from '../lib/db';
+import { audit, getSetting, setSetting, addMs, ts, jstDate } from '../lib/db';
 import { formatControl, parseControl } from '../lib/control';
 import { loanItem, returnItem, renewItem, findItemByControl } from '../lib/circulation';
 import { generateCode, randomToken, sha256Hex, uuid, b64url, sha256B64url } from '../lib/crypto';
@@ -75,6 +75,38 @@ admin2.post('/admin/items/:n/return', async (c) => {
   if (r.readyFor.length) c.executionCtx.waitUntil(notifyReady(c.env, r.readyFor, r.title));
   return go(c, back, `${formatControl(n)} を返却しました`);
 });
+// ================= 貸出中の一覧 =================
+admin2.get('/admin/loans', async (c) => {
+  const db = c.env.DB, csrf = c.get('csrf'), today = jstDate(), onlyOver = c.req.query('f') === 'overdue';
+  const all = (await db.prepare(`SELECT i.control_number n,m.title,m.id mid,u.display_name,l.loaned_at,l.due_date,l.renewals FROM loans l
+    JOIN items i ON i.id=l.item_id JOIN users u ON u.id=l.user_id LEFT JOIN manifestations m ON m.id=i.manifestation_id
+    WHERE l.returned_at IS NULL ORDER BY l.due_date, i.control_number`).all<any>()).results;
+  const resv = (await db.prepare(`SELECT r.status,r.created_at,m.title,m.id mid,u.display_name FROM reservations r JOIN users u ON u.id=r.user_id JOIN manifestations m ON m.id=r.manifestation_id
+    WHERE r.status IN ('waiting','ready') ORDER BY (r.status='ready') DESC, r.created_at`).all<any>()).results;
+  const over = all.filter((l) => l.due_date < today), rows = onlyOver ? over : all;
+  const days = (due: string) => Math.round((Date.parse(today) - Date.parse(due)) / 86400_000);
+  return AL(c, '貸出中の一覧', (
+    <Page><h1 class="pt">貸出中の一覧</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+      <nav class="sortbar" aria-label="絞り込み"><a href="/admin/loans" aria-current={!onlyOver ? 'true' : undefined}>すべて {all.length}冊</a><a href="/admin/loans?f=overdue" aria-current={onlyOver ? 'true' : undefined}>期限超過 {over.length}冊</a></nav>
+      <div class="tablewrap"><table class="t loans"><thead><tr><th>返却期限</th><th>利用者</th><th>書名</th><th>管理番号</th><th>貸出日</th><th></th></tr></thead><tbody>
+        {rows.length === 0 && <tr><td colspan={6} class="muted">{onlyOver ? '期限を過ぎた本はありません。' : '貸出中の本はありません。'}</td></tr>}
+        {rows.map((l) => <tr><td style="white-space:nowrap">{l.due_date}{l.due_date < today ? <> <span class="badge bad">{days(l.due_date)}日超過</span></> : l.due_date === today ? <> <span class="badge loan">今日まで</span></> : null}</td>
+          <td>{l.display_name}</td><td>{l.mid ? <a href={`/books/${l.mid}`}>{l.title}</a> : '(書誌未登録)'}</td>
+          <td><a href={`/admin/items/${formatControl(l.n)}`}>{formatControl(l.n)}</a></td><td style="white-space:nowrap">{fmtDate(l.loaned_at)}{l.renewals ? <span class="muted">(延長{l.renewals}回)</span> : null}</td>
+          <td><form method="post" action={`/admin/loans/${l.n}/return`} data-confirm={`${l.display_name}さんの「${l.title ?? formatControl(l.n)}」を返却にします。よろしいですか?`}><Csrf token={csrf} /><button class="secondary small" type="submit">返却にする</button></form></td></tr>)}</tbody></table></div>
+      <h2 class="section-title">予約</h2>
+      <div class="tablewrap"><table class="t"><thead><tr><th>状態</th><th>利用者</th><th>書名</th><th>予約日</th></tr></thead><tbody>
+        {resv.length === 0 && <tr><td colspan={4} class="muted">予約はありません。</td></tr>}
+        {resv.map((r) => <tr><td>{r.status === 'ready' ? <span class="badge">受取可能</span> : <span class="badge gray">順番待ち</span>}</td><td>{r.display_name}</td><td><a href={`/books/${r.mid}`}>{r.title}</a></td><td>{fmtDate(r.created_at)}</td></tr>)}</tbody></table></div>
+    </Page>), ['/app.js']);
+});
+admin2.post('/admin/loans/:n/return', async (c) => {
+  const n = Number(c.req.param('n')), r = await returnItem(c.env.DB, n, c.get('user')!);
+  if (!r.ok) return go(c, '/admin/loans', undefined, r.error);
+  if (r.readyFor.length) c.executionCtx.waitUntil(notifyReady(c.env, r.readyFor, r.title));
+  return go(c, '/admin/loans', `${formatControl(n)} を返却にしました`);
+});
+
 // ================= 招待 =================
 async function invitesPage(c: Context<AppEnv>, fallback?: { url: string; error: string }) {
   const csrf = c.get('csrf'), db = c.env.DB, base = baseUrl(c.env, c.req.url);

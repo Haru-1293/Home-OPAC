@@ -141,6 +141,13 @@ form.lend{margin-top:6px}
   .holdings tr{border-bottom:1px solid var(--line);padding:6px 0}
   .holdings td:nth-child(4):not(:empty)::before{content:"返却予定 ";color:var(--muted)}
   .holdings td:empty{display:none}
+  /* 貸出中の一覧も1件ずつ縦に並べ、返却ボタンが隠れないようにする */
+  .loans,.loans tbody,.loans tr,.loans td{display:block;width:auto}
+  .loans thead{display:none}
+  .t.loans td{border:0;padding:3px 12px}
+  .t.loans tr{border-bottom:1px solid var(--line);padding:8px 0}
+  .loans td:nth-child(5)::before{content:"貸出日 ";color:var(--muted)}
+  .loans td:nth-child(5):empty{display:none}
 }
 
 /* トップ */

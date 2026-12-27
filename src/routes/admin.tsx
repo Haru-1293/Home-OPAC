@@ -20,6 +20,8 @@ import { activeShelves, setLocation } from '../lib/location';
 import { LocationSelect, LocationForm } from '../views/location';
 import { findItemByControl, shelfName } from '../lib/circulation';
 import { parseCsv } from '../lib/csv';
+import { removeCopy, removeBook } from '../lib/removal';
+import { exportBackup, restoreBackup, RestoreError } from '../lib/backup';
 
 export const admin = new Hono<AppEnv>();
 admin.use('/admin', requireAdmin); admin.use('/admin/*', requireAdmin);
@@ -210,7 +212,22 @@ admin.get('/admin/register', async (c) => {
           <label class="f">書名・雑誌名(取得できない場合や初めての雑誌)<input type="text" name="manual_title" /></label>
           <button class="primary" type="submit">登録</button></form>
         <p class="muted" style="font-size:12px">書誌は openBD / 国立国会図書館サーチ / Google Books から取得します。同じISBNの書誌は再利用され、複数冊を別の管理番号で登録できます。</p></div>
-    </Page>), ['/scanner.js', '/isbnbatch.js']);
+      <div class="box sans" id="manual"><h2>ISBNがない本を登録</h2>
+        <form method="post" action="/admin/catalog/register-manual" class="stack" style="max-width:none;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));align-items:end"><Csrf token={csrf} />
+          <label class="f">書名(必須)<input type="text" name="title" required maxlength={300} /></label>
+          <label class="f">書名のよみ<input type="text" name="title_kana" maxlength={300} /></label>
+          <label class="f">著者<input type="text" name="authors" maxlength={300} /></label>
+          <label class="f">出版社・発行元<input type="text" name="publisher" maxlength={200} /></label>
+          <label class="f">出版日<input type="text" name="pub_date" maxlength={20} placeholder="2020-04" /></label>
+          <label class="f">シリーズ<input type="text" name="series" maxlength={200} /></label>
+          <label class="f">分類(NDC)<input type="text" name="ndc" inputmode="decimal" placeholder="913.6" /></label>
+          <label class="f">冊数<input type="number" name="count" min={1} max={20} value="1" required /></label>
+          <label class="f">管理番号(1冊のときだけ指定可・空欄で自動)<input type="text" name="control" placeholder="B000001" /></label>
+          <label class="f">棚(任意)<select name="shelf_id"><option value="">未設定</option>{shelves.map((s) => <option value={s.id}>{s.kind}{s.number}({s.tiers}段)</option>)}</select></label>
+          <label class="f">段(任意)<input type="number" name="tier" min={1} max={99} /></label>
+          <NdcGuide />
+          <button class="primary" type="submit">登録</button></form></div>
+    </Page>), ['/scanner.js', '/isbnbatch.js', '/ndcguide.js']);
 });
 
 // ================= 書籍一覧 =================
@@ -248,14 +265,14 @@ export async function registerItem(db: D1Database, manifestationId: string, cont
       const r = await db.prepare('UPDATE items SET manifestation_id=?, shelf_id=?, tier=? WHERE id=? AND manifestation_id IS NULL').bind(manifestationId, shelfId, tier, ex.id).run();
       return r.meta.changes === 1 ? { ok: true, control: n } : { ok: false, error: '他の操作と競合しました' };
     }
-    await db.prepare("UPDATE settings SET value=CAST(? AS TEXT) WHERE key='next_control_number' AND CAST(value AS INTEGER)<?").bind(n + 1, n + 1).run();
+    await db.prepare("UPDATE settings SET value=? WHERE key='next_control_number' AND CAST(value AS INTEGER)<?").bind(String(n + 1), n + 1).run();
   }
   try { await db.prepare('INSERT INTO items(id,control_number,manifestation_id,shelf_id,tier) VALUES(?,?,?,?,?)').bind(uuid(), n, manifestationId, shelfId, tier).run(); }
   catch { return { ok: false, error: `${formatControl(n)} は既に使われています` }; }
   return { ok: true, control: n };
 }
 /** ISBN(または雑誌のJAN)から書誌を用意して所蔵を1件登録(フォーム登録・連続登録で共用) */
-async function registerByIsbn(db: D1Database, googleKey: string | undefined, f: { isbn: string; control?: string; shelf_id?: string; tier?: string | number; manual_title?: string }): Promise<{ ok: true; control: number; mid: string; title: string } | { ok: false; error: string; need_title?: boolean }> {
+async function registerByIsbn(db: D1Database, googleKey: string | undefined, f: { isbn: string; control?: string; shelf_id?: string; tier?: string | number; manual_title?: string; again?: boolean }): Promise<{ ok: true; control: number; mid: string; title: string } | { ok: false; error: string; need_title?: boolean; owned?: number }> {
   const mag = parseMagazineJan(String(f.isbn ?? ''));
   const isbn = mag ? '' : normalizeIsbn(String(f.isbn ?? '')); if (!mag && !isbn) return { ok: false, error: 'ISBNが正しくありません(10桁/13桁・チェックディジットを検証しています)' };
   const ctlRaw = String(f.control ?? '').trim(); const ctl = ctlRaw ? parseControl(ctlRaw) : null;
@@ -274,6 +291,10 @@ async function registerByIsbn(db: D1Database, googleKey: string | undefined, f: 
     else return { ok: false, need_title: true, error: `書誌を取得できませんでした(${report.join(' / ')})。書名を手入力して登録できます` };
   }
   if (!mid) return { ok: false, error: '登録できませんでした' };
+  if (!f.again) {
+    const have = await db.prepare("SELECT m.title,COUNT(i.id) n FROM manifestations m JOIN items i ON i.manifestation_id=m.id AND i.status<>'withdrawn' WHERE m.id=? GROUP BY m.id").bind(mid).first<{ title: string; n: number }>();
+    if (have) return { ok: false, owned: have.n, error: `「${have.title}」はすでに${have.n}冊あります` };
+  }
   const tier = f.tier ? parseInt(String(f.tier), 10) : null;
   const r = await registerItem(db, mid, ctl, String(f.shelf_id ?? '') || null, tier);
   if (!r.ok) return r;
@@ -282,14 +303,64 @@ async function registerByIsbn(db: D1Database, googleKey: string | undefined, f: 
 }
 admin.post('/admin/catalog/register', async (c) => {
   const f = await c.req.parseBody(), db = c.env.DB, u = c.get('user')!;
-  const r = await registerByIsbn(db, c.env.GOOGLE_BOOKS_API_KEY, f as any);
+  const r = await registerByIsbn(db, c.env.GOOGLE_BOOKS_API_KEY, { ...(f as any), again: f.again === '1' });
+  if (!r.ok && r.owned) return AL(c, '本の登録', (
+    <Page narrow><h1 class="pt">すでに持っている本です</h1><p>{r.error}。</p>
+      <form method="post" action="/admin/catalog/register" class="hrow"><Csrf token={c.get('csrf')} />
+        {['isbn', 'control', 'shelf_id', 'tier', 'manual_title'].map((k) => <input type="hidden" name={k} value={String(f[k] ?? '')} />)}
+        <input type="hidden" name="again" value="1" /><button class="primary" type="submit">もう1冊登録する</button><a class="secondary" href="/admin/register">登録しない</a></form></Page>));
   if (!r.ok) return go(c, '/admin/register', undefined, r.error);
   await audit(db, u, 'item_register', r.mid, { control: r.control }); return go(c, '/admin/register', `${formatControl(r.control)} を登録しました`);
+});
+/** 管理番号と棚の指定を、書誌を作る前に確かめる */
+async function checkPlace(db: D1Database, control: string, shelfId: string, tierRaw: string): Promise<{ ok: true; control: number | null; shelfId: string | null; tier: number | null } | { ok: false; error: string }> {
+  const n = control.trim() ? parseControl(control) : null;
+  if (control.trim() && !n) return { ok: false, error: '管理番号の形式が正しくありません' };
+  if (n && await db.prepare('SELECT 1 FROM items WHERE control_number=? AND manifestation_id IS NOT NULL').bind(n).first()) return { ok: false, error: `${formatControl(n)} は既に別の資料に使われています` };
+  if (!shelfId) return { ok: true, control: n, shelfId: null, tier: null };
+  const sh = await db.prepare('SELECT tiers FROM shelves WHERE id=?').bind(shelfId).first<{ tiers: number }>();
+  if (!sh) return { ok: false, error: '棚が存在しません' };
+  const tier = parseInt(tierRaw, 10);
+  if (!(tier >= 1 && tier <= sh.tiers)) return { ok: false, error: `段は1〜${sh.tiers}で指定してください` };
+  return { ok: true, control: n, shelfId, tier };
+}
+admin.post('/admin/catalog/register-manual', async (c) => {
+  const f = await c.req.parseBody(), db = c.env.DB, u = c.get('user')!;
+  const s = (k: string, max: number) => String(f[k] ?? '').trim().slice(0, max);
+  const fail = (e: string) => go(c, '/admin/register', undefined, e);
+  const title = s('title', 300), count = Number(s('count', 3) || '1');
+  if (!title) return fail('書名を入力してください');
+  if (!Number.isInteger(count) || count < 1 || count > 20) return fail('冊数は1〜20で指定してください');
+  if (count > 1 && s('control', 20)) return fail('管理番号は1冊のときだけ指定できます');
+  const place = await checkPlace(db, s('control', 20), s('shelf_id', 64), s('tier', 3));
+  if (!place.ok) return fail(place.error);
+  const mid = uuid();
+  await db.prepare("INSERT INTO manifestations(id,title,title_kana,authors,publisher,pub_date,series,ndc,source) VALUES(?,?,?,?,?,?,?,?,'手入力')")
+    .bind(mid, title, s('title_kana', 300) || null, s('authors', 300), s('publisher', 200), s('pub_date', 20) || null, s('series', 200) || null, s('ndc', 20) || null).run();
+  const nums: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const r = await registerItem(db, mid, place.control, place.shelfId, place.tier);
+    if (!r.ok) return go(c, '/admin/books/' + mid, undefined, r.error);
+    nums.push(formatControl(r.control));
+  }
+  await audit(db, u, 'item_register', mid, { controls: nums, via: 'manual' });
+  return go(c, '/admin/books/' + mid, `${nums.join('、')} を登録しました`);
+});
+/** 登録済みの本に冊子を追加する(ISBNの有無を問わない) */
+admin.post('/admin/books/:id/items', async (c) => {
+  const id = c.req.param('id'), f = await c.req.parseBody(), db = c.env.DB, back = '/admin/books/' + id;
+  if (!await db.prepare('SELECT 1 FROM manifestations WHERE id=?').bind(id).first()) return c.text('not found', 404);
+  const place = await checkPlace(db, String(f.control ?? ''), String(f.shelf_id ?? ''), String(f.tier ?? ''));
+  if (!place.ok) return go(c, back, undefined, place.error);
+  const r = await registerItem(db, id, place.control, place.shelfId, place.tier);
+  if (!r.ok) return go(c, back, undefined, r.error);
+  await audit(db, c.get('user'), 'item_register', id, { control: r.control, via: 'add_copy' });
+  return go(c, back, `${formatControl(r.control)} を追加しました`);
 });
 /** 連続登録(カメラ/リーダー)から1冊ずつ呼ばれるJSON API。管理番号は自動採番 */
 admin.post('/admin/catalog/register-one', async (c) => {
   const u = c.get('user')!; let f: any; try { f = await c.req.json(); } catch { return c.json({ ok: false, error: '不正なリクエストです' }, 400); }
-  const r = await registerByIsbn(c.env.DB, c.env.GOOGLE_BOOKS_API_KEY, { isbn: String(f.isbn ?? ''), shelf_id: String(f.shelf_id ?? ''), tier: f.tier ? String(f.tier) : '', manual_title: String(f.manual_title ?? '') });
+  const r = await registerByIsbn(c.env.DB, c.env.GOOGLE_BOOKS_API_KEY, { isbn: String(f.isbn ?? ''), shelf_id: String(f.shelf_id ?? ''), tier: f.tier ? String(f.tier) : '', manual_title: String(f.manual_title ?? ''), again: f.again === true });
   if (!r.ok) return c.json(r, 200);
   await audit(c.env.DB, u, 'item_register', r.mid, { control: r.control, via: 'batch' });
   return c.json({ ok: true, control: formatControl(r.control), title: r.title });
@@ -298,10 +369,11 @@ admin.get('/admin/books/:id', async (c) => {
   const id = c.req.param('id'), csrf = c.get('csrf');
   const m = await c.env.DB.prepare('SELECT * FROM manifestations WHERE id=?').bind(id).first<any>(); if (!m) return c.text('not found', 404);
   const items = (await c.env.DB.prepare(`SELECT i.control_number,i.status,i.tier,i.call_number,s.kind sk,s.number sn FROM items i LEFT JOIN shelves s ON s.id=i.shelf_id WHERE i.manifestation_id=? ORDER BY i.control_number`).bind(id).all<any>()).results;
+  const shelves = await activeShelves(c.env.DB);
   return AL(c, m.title, (
     <Page><p class="sans"><a href="/admin/catalog" style="text-decoration:underline">← 書誌・所蔵管理</a></p><h1 class="pt">{m.title}</h1>
       <div class="detail"><img class="cover" src={`/cover/${m.id}`} alt="" /><div class="sans">
-        <p>{m.authors} / {m.publisher} / {m.jan ? `雑誌JAN ${m.jan}` : `ISBN ${m.isbn13}`}<br /><span class="muted">取得元: {m.source}</span></p>
+        <p>{[m.authors, m.publisher, m.jan ? `雑誌JAN ${m.jan}` : m.isbn13 ? `ISBN ${m.isbn13}` : 'ISBNなし'].filter(Boolean).join(' / ')}<br /><span class="muted">取得元: {m.source}</span></p>
         <form method="post" action={`/admin/books/${id}/cover-reset`}><Csrf token={csrf} /><button class="secondary small" type="submit">書影を再検索</button></form>
         <h2 class="section-title">書誌を編集</h2>
         <form method="post" action={`/admin/books/${id}/update`} class="stack"><Csrf token={csrf} />
@@ -312,6 +384,12 @@ admin.get('/admin/books/:id', async (c) => {
           <div><button class="primary" type="submit">保存</button></div></form></div></div>
       <h2 class="section-title">所蔵冊子</h2>
       <div class="tablewrap"><table class="t"><thead><tr><th>管理番号</th><th>所在</th><th>状態</th><th></th></tr></thead><tbody>{items.map((i) => <tr><td>{formatControl(i.control_number)}</td><td>{shelfName(i.sk, i.sn) ? `${shelfName(i.sk, i.sn)}・${i.tier}段` : '所蔵場所未登録'}</td><td>{statusBadge(i.status)}</td><td><a class="secondary small" href={`/admin/items/${formatControl(i.control_number)}`}>詳細</a></td></tr>)}</tbody></table></div>
+      <div class="box sans" style="margin-top:14px"><h2>冊子を追加</h2><form method="post" action={`/admin/books/${id}/items`} class="hrow"><Csrf token={csrf} />
+        <label class="f">管理番号(空欄で自動)<input type="text" name="control" placeholder="B000001" /></label>
+        <label class="f">棚(任意)<select name="shelf_id"><option value="">未設定</option>{shelves.map((s) => <option value={s.id}>{s.kind}{s.number}({s.tiers}段)</option>)}</select></label>
+        <label class="f" style="width:90px">段<input type="number" name="tier" min={1} max={99} /></label><button class="primary" type="submit" style="align-self:end">追加</button></form></div>
+      <div class="box sans"><h2>登録ミスの場合</h2><p class="muted">この本の情報を削除し、冊子の管理番号を未登録のしおりに戻します。予約・気になった本・貸出履歴も消えます。本を手放した場合は、削除ではなく冊子の「除籍」を使ってください。</p>
+        <form method="post" action={`/admin/books/${id}/delete`} data-confirm={`「${m.title}」の登録を削除します。元に戻せません。よろしいですか?`}><Csrf token={csrf} /><button class="danger" type="submit">この本の登録を削除</button></form></div>
     </Page>), ['/app.js', '/ndcguide.js']);
 });
 admin.post('/admin/books/:id/update', async (c) => {
@@ -342,6 +420,7 @@ admin.get('/admin/items/:code', async (c) => {
         <tr><th>所蔵場所</th><td class="loc">{it.shelf_name && it.tier ? `${it.shelf_name}・${it.tier}段` : '所蔵場所未登録'}</td></tr></tbody></table>
       <div class="hrow sans" style="margin:16px 0">{it.manifestation_id && <a class="secondary" href={`/admin/books/${it.manifestation_id}`}>書誌を開く</a>}<a class="secondary" href="/admin/relocate">まとめて場所を変更</a>
         {it.status === 'available' && <form method="post" action={`/admin/items/${n}/withdraw`} data-confirm="この資料を除籍します。よろしいですか?"><Csrf token={csrf} /><button class="danger" type="submit">除籍する</button></form>}
+        {it.manifestation_id && it.status !== 'on_loan' && <form method="post" action={`/admin/items/${n}/unregister`} data-confirm={`${formatControl(n)} の登録を取り消し、未登録のしおりに戻します。この冊子の貸出履歴も消えます。よろしいですか?`}><Csrf token={csrf} /><button class="danger" type="submit">登録を取り消す(登録ミス)</button></form>}
         {it.status === 'withdrawn' && <form method="post" action={`/admin/items/${n}/restore`}><Csrf token={csrf} /><button class="secondary" type="submit">除籍を取り消す</button></form>}</div>
       {it.status !== 'withdrawn' && <LocationForm control={n} shelves={shelves} csrf={csrf} from="item" />}
       <h2 class="section-title">貸出履歴</h2><div class="tablewrap"><table class="t"><thead><tr><th>貸出日</th><th>利用者</th><th>返却期限</th><th>返却日</th></tr></thead><tbody>{hist.map((h) => <tr><td>{fmtDate(h.loaned_at)}</td><td>{h.display_name}</td><td>{h.due_date}</td><td>{fmtDate(h.returned_at)}</td></tr>)}</tbody></table></div>
@@ -478,4 +557,47 @@ admin.post('/admin/api/import/:id/step', async (c) => {
 admin.get('/admin/audit', async (c) => {
   const rows = (await c.env.DB.prepare('SELECT a.created_at,a.action,a.target,a.detail,u.display_name FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200').all<any>()).results;
   return AL(c, '監査ログ', <Page><h1 class="pt">監査ログ</h1><div class="tablewrap"><table class="t"><thead><tr><th>日時(UTC)</th><th>実行者</th><th>操作</th><th>対象</th><th>詳細</th></tr></thead><tbody>{rows.map((r) => <tr><td>{r.created_at}</td><td>{r.display_name ?? ''}</td><td>{r.action}</td><td>{String(r.target ?? '').slice(0, 40)}</td><td class="muted">{String(r.detail ?? '').slice(0, 120)}</td></tr>)}</tbody></table></div></Page>);
+});
+
+// ================= 登録ミスの取り消し =================
+admin.post('/admin/items/:n/unregister', async (c) => {
+  const n = Number(c.req.param('n')), r = await removeCopy(c.env.DB, n);
+  if (!r.ok) return go(c, '/admin/items/' + formatControl(n), undefined, r.error);
+  await audit(c.env.DB, c.get('user'), 'unregister_copy', String(n), { title: r.title });
+  return go(c, r.bookDeleted ? '/admin/register' : '/admin/books/' + r.mid, `${formatControl(n)} の登録を取り消しました(番号は未登録のしおりに戻りました)`);
+});
+admin.post('/admin/books/:id/delete', async (c) => {
+  const id = c.req.param('id'), r = await removeBook(c.env.DB, id);
+  if (!r.ok) return go(c, '/admin/books/' + id, undefined, r.error);
+  await audit(c.env.DB, c.get('user'), 'manifestation_delete', id, { title: r.title });
+  return go(c, '/admin/catalog', `「${r.title}」の登録を削除しました`);
+});
+
+// ================= バックアップ =================
+admin.get('/admin/backup', (c) => AL(c, 'バックアップ', (
+  <Page narrow><h1 class="pt">バックアップと復元</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+    <div class="box sans"><h2>バックアップを保存</h2><p class="muted">蔵書・棚・貸出・予約・利用者・設定などをまとめて1つのファイルにします。利用者のメールアドレスなどが含まれるので、他の人に渡さないでください。</p>
+      <a class="primary" href="/admin/backup/download" download>ダウンロード</a></div>
+    <div class="box sans"><h2>バックアップから復元</h2><p class="muted">今のデータは消えて、ファイルの内容に置き換わります。先に今の状態を保存しておくことをおすすめします。メール送信アカウントは、保存時と同じ SECRET_KEY でないと使えません。</p>
+      <form method="post" action="/admin/backup/restore" enctype="multipart/form-data" class="stack" data-confirm="今のデータをすべて置き換えます。よろしいですか?"><Csrf token={c.get('csrf')} />
+        <label class="f">バックアップファイル(.json)<input type="file" name="file" accept=".json,application/json" required /></label>
+        <label class="f">確認のため「復元」と入力<input type="text" name="word" required autocomplete="off" /></label>
+        <div><button class="danger" type="submit">復元する</button></div></form></div>
+  </Page>), ['/app.js']));
+admin.get('/admin/backup/download', async (c) => {
+  const data = await exportBackup(c.env.DB);
+  await audit(c.env.DB, c.get('user'), 'backup_download');
+  return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="home-opac-${jstDate()}.json"` } });
+});
+admin.post('/admin/backup/restore', async (c) => {
+  const f = await c.req.parseBody(), file = f.file, u = c.get('user')!;
+  const fail = (e: string) => go(c, '/admin/backup', undefined, e);
+  if (String(f.word ?? '').trim() !== '復元') return fail('確認欄に「復元」と入力してください');
+  if (!(file instanceof File) || !file.size) return fail('ファイルを選択してください');
+  if (file.size > 20_000_000) return fail('ファイルが大きすぎます(20MBまで)');
+  try {
+    const n = await restoreBackup(c.env.DB, await file.text(), { id: u.id, sessionHash: c.get('sessionHash')! });
+    await audit(c.env.DB, u, 'backup_restore', undefined, n);
+    return go(c, '/admin/backup', `復元しました(本 ${n.manifestations}件、冊子 ${n.items}件、利用者 ${n.users}人)`);
+  } catch (e) { if (e instanceof RestoreError) return fail(e.message); throw e; }
 });

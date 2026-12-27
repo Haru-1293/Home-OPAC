@@ -10,7 +10,7 @@ class Stmt {
   async first<T>(): Promise<T | null> { return (this.st().get(...this.params) as T) ?? null; }
   async all<T>() { return { results: this.st().all(...this.params) as T[], success: true, meta: {} }; }
   async run() { const r = this.st().run(...this.params); return { success: true, meta: { changes: Number(r.changes) } }; }
-  runSync() { if (/\bRETURNING\b/i.test(this.sql)) { const rows = this.st().all(...this.params); return { success: true, meta: { changes: rows.length } }; } const r = this.st().run(...this.params); return { success: true, meta: { changes: Number(r.changes) } }; }
+  runSync() { if (/^\s*(SELECT|PRAGMA)\b|\bRETURNING\b/i.test(this.sql)) { const rows = this.st().all(...this.params); return { success: true, results: rows, meta: { changes: /\bRETURNING\b/i.test(this.sql) ? rows.length : 0 } }; } const r = this.st().run(...this.params); return { success: true, meta: { changes: Number(r.changes) } }; }
 }
 export function makeDb() {
   const raw = new DatabaseSync(':memory:');
