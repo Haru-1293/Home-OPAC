@@ -32,7 +32,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   ok((await page.textContent('#isbnHint')).includes('正しいISBN'), '不正なチェックディジットは拒否される');
   await page.fill('#isbnHid', '4-00-310101-4'); await page.press('#isbnHid', 'Enter'); // 同じ本のISBN-10
   ok((await page.textContent('#isbnHint')).includes('読み取り済み'), 'ISBN-10入力も13桁に正規化され重複として扱われる');
-  await page.fill('#isbnHid', '978-4-10-101001-4'); await page.press('#isbnHid', 'Enter'); // 書誌なし(オフライン)→失敗する想定
+  await page.fill('#isbnHid', '9784999999996'); await page.press('#isbnHid', 'Enter'); // どこにもない架空のISBN → 書名の入力待ちになる想定
   ok((await page.$$('#isbnList tr.wait')).length === 2, '手入力で2件目が追加された');
   // 3) まとめて登録: 成功した行は表から消え、書誌が取れない行は書名の入力欄つきで残る
   await page.click('#isbnGo');
@@ -48,7 +48,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   await page.reload();
   ok((await page.$$('#isbnList tr')).length === 1 && (await page.$$('#isbnDone li')).length === 1, 'リロード後も復元される');
   // 6) CSRFなしのAPIは拒否
-  const r = await page.request.post('/admin/catalog/register-one', { data: { isbn: ISBN } }); ok(r.status() === 403, 'CSRFトークンなしは403');
+  const r = await page.request.post('/admin/catalog/register-batch', { data: { items: [{ isbn: ISBN }] } }); ok(r.status() === 403, 'CSRFトークンなしは403');
   // 後始末
   sql("DELETE FROM items WHERE manifestation_id='mtest1'"); sql("DELETE FROM manifestations WHERE id='mtest1'");
   await browser.close(); console.log(fails ? `\n${fails}件失敗` : '\n全て成功'); process.exit(fails ? 1 : 0);
