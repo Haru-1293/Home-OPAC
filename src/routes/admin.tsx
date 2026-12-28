@@ -154,6 +154,19 @@ admin.post('/admin/items/:n/location', async (c) => {
   return one.ok ? go(c, back, `${one.control} の所蔵場所を「${r.label}」にしました`) : go(c, back, undefined, `${one.control}: ${one.error}`);
 });
 
+/** 検索結果で選んだ冊子の場所をまとめて変える。終わったら同じ検索条件の画面に戻る */
+admin.post('/admin/catalog-relocate', async (c) => {
+  const f = await c.req.parseBody({ all: true });
+  const raw = String(f.back ?? ''), back = /^\/catalog(\?|$)/.test(raw) ? raw : '/catalog';
+  const nums = [...new Set([f.c ?? []].flat().map((x) => parseControl(String(x))).filter((x): x is number => !!x))];
+  if (!nums.length) return go(c, back, undefined, '冊子を選んでください');
+  if (nums.length > 100) return go(c, back, undefined, '一度に変更できるのは100冊までです');
+  const r = await setLocation(c.env.DB, nums, String(f.location ?? ''), c.get('user')!);
+  if (!r.ok) return go(c, back, undefined, r.error);
+  const ng = r.results.filter((x) => !x.ok), done = r.results.length - ng.length;
+  return go(c, back, done ? `${done}冊の所蔵場所を「${r.label}」にしました` : undefined, ng.length ? ng.map((x) => `${x.control}: ${x.error}`).join('、') : undefined);
+});
+
 /** 管理番号の連続読み取り欄。カメラはページを開くと起動する(public/itemscan.js) */
 const ScanBox = () => (
   <div class="box sans">

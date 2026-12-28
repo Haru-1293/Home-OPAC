@@ -64,6 +64,16 @@ table.t th{background:#eef2f7;font-weight:600;white-space:nowrap}
 .result{display:grid;grid-template-columns:84px 1fr auto;gap:16px;padding:16px;background:var(--paper);border:1px solid var(--line);margin-top:-1px}
 .result img.cover,.detail img.cover{width:84px;height:120px;object-fit:cover;background:#e9ecef;border:1px solid var(--line)}
 .result h3{margin:0 0 4px;font-size:17px;font-weight:700}
+.pick{list-style:none;margin:8px 0 0;padding:0;font-size:13px}
+.pick label{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;padding:5px 0;cursor:pointer}
+.pick input,.pickall input{width:18px;height:18px;flex:none;margin:0}
+.pickall{display:flex;align-items:center;gap:10px;margin:0 0 8px;font-size:13px;cursor:pointer}
+.pickall[hidden]{display:none}
+.bulkbar{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;padding:10px 12px;background:#fff;border:1px solid var(--accent)}
+.bulkbar[hidden]{display:none}
+.bulkbar span{font-weight:700;margin-right:auto}
+.bulkbar select{width:auto;max-width:100%}
+@media(max-width:991px){.bulkbar{bottom:calc(58px + env(safe-area-inset-bottom))}}
 .detail{display:grid;grid-template-columns:200px 1fr;gap:28px}
 .detail img.cover{width:200px;height:286px}
 .adv{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:16px;margin:8px 0 18px;display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));font-size:14px}
