@@ -33,7 +33,8 @@
   function render() {
     list.textContent = '';
     if (!rows.length) { const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 3; td.className = 'muted'; td.textContent = 'まだ読み取っていません'; tr.appendChild(td); list.appendChild(tr); }
-    rows.forEach((r, i) => {
+    // 新しく読み取った本を上に表示する(登録は読み取った順なので、rows の並びは変えない)
+    rows.slice().reverse().forEach((r) => {
       const tr = document.createElement('tr'); tr.className = r.st;
       const a = document.createElement('td'); a.textContent = fmt(r.isbn);
       const b = document.createElement('td'); b.textContent = r.st === 'wait' ? '待機' : r.st === 'busy' ? '登録中…' : r.msg;
@@ -55,7 +56,7 @@
         b.append(document.createElement('br'), more);
       }
       const c = document.createElement('td');
-      if (r.st !== 'busy') { const x = document.createElement('button'); x.type = 'button'; x.className = 'danger small'; x.textContent = '外す'; x.addEventListener('click', () => { rows.splice(i, 1); save(); render(); }); c.appendChild(x); }
+      if (r.st !== 'busy') { const x = document.createElement('button'); x.type = 'button'; x.className = 'danger small'; x.textContent = '外す'; x.addEventListener('click', () => { rows.splice(rows.indexOf(r), 1); save(); render(); }); c.appendChild(x); }
       tr.append(a, b, c); list.appendChild(tr);
     });
     const wait = rows.filter((r) => r.st === 'wait' || r.st === 'ng').length, need = rows.filter((r) => r.st === 'need').length, owned = rows.filter((r) => r.st === 'owned').length, ng = rows.filter((r) => r.st === 'ng').length;
@@ -75,7 +76,7 @@
     // カメラに写り続けた本の二重登録を防ぐ。2冊目はリーダーか手入力で追加する
     if (via === 'カメラ' && done.some((d) => d.isbn === v)) { hint(`${fmt(v)} は登録済みです(もう1冊登録する場合は下の入力欄から)`); return false; }
     rows.push({ isbn: v, st: 'wait', msg: '' }); beep(); hint(`${fmt(v)} を追加しました(${via})`); render();
-    const last = list.lastElementChild; if (last) { last.classList.add('flash'); setTimeout(() => last.classList.remove('flash'), 700); }
+    const top = list.firstElementChild; if (top) { top.classList.add('flash'); setTimeout(() => top.classList.remove('flash'), 700); }
     return true;
   }
   let running = false, focused = null;

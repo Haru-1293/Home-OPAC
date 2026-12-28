@@ -34,6 +34,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   ok((await page.textContent('#isbnHint')).includes('読み取り済み'), 'ISBN-10入力も13桁に正規化され重複として扱われる');
   await page.fill('#isbnHid', '9784999999996'); await page.press('#isbnHid', 'Enter'); // どこにもない架空のISBN → 書名の入力待ちになる想定
   ok((await page.$$('#isbnList tr.wait')).length === 2, '手入力で2件目が追加された');
+  ok((await page.textContent('#isbnList tr:first-child td:first-child')).replace(/-/g, '') === '9784999999996', '新しく読み取った本が一番上に出る');
   // 3) まとめて登録: 成功した行は表から消え、書誌が取れない行は書名の入力欄つきで残る
   await page.click('#isbnGo');
   await page.waitForSelector('#isbnList tr.need input', { timeout: 30000 });
