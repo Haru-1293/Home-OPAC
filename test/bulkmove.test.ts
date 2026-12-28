@@ -45,3 +45,21 @@ describe('検索結果からの一括場所変更', () => {
     expect(t.places()[2]).toBe('3:-:-');
   });
 });
+
+describe('書籍一覧', () => {
+  const titles = (html: string) => [...html.matchAll(/href="\/books\/m\d">([^<]+)</g)].map((m) => m[1]);
+  it('冊子を選んで移せて、同じ画面に戻る', async () => {
+    const t = await setup();
+    const html = await (await t.call('/admin/catalog')).text();
+    expect([...html.matchAll(/name="c" value="(\d+)"/g)]).toHaveLength(3);
+    const r = await t.move([['c', '2'], ['location', 's1:3'], ['back', '/admin/catalog?q=&sort=title&page=1']]);
+    expect(r.headers.get('location')).toBe('/admin/catalog?q=&sort=title&page=1');
+    expect(t.places()[1]).toBe('2:s1:3');
+  });
+  it('並び順を変えられる', async () => {
+    const t = await setup();
+    expect(titles(await (await t.call('/admin/catalog?sort=title')).text())).toEqual(['本の一', '本の二']);
+    expect(titles(await (await t.call('/admin/catalog?sort=control')).text())).toEqual(['本の一', '本の二']);
+    expect((await t.call('/admin/catalog?sort=%27bad')).status).toBe(200);
+  });
+});

@@ -244,3 +244,5 @@ form.lend{margin-top:6px}
 }
 @media(max-width:530px){.grid.mt-3{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{padding:12px}.result{grid-template-columns:64px 1fr;padding:12px}.result>:last-child{grid-column:2}.result img.cover{width:64px;height:92px}}
 @media print{header.site,footer.site,.noprint{display:none!important}body{background:#fff;padding:0;display:block;min-height:0}.page{padding:0;max-width:none}}
+.books .pick{font-weight:400}
+.books td{vertical-align:top}

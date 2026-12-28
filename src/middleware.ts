@@ -14,7 +14,12 @@ export const sessionMw: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!h.has('content-security-policy') && (h.get('content-type') || '').includes('text/html'))
     h.set('content-security-policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://accounts.google.com https://login.microsoftonline.com");
   if (new URL(c.req.url).protocol === 'https:') h.set('strict-transport-security', 'max-age=31536000');
-  if (c.get('user')) h.set('cache-control', 'private, no-store');
+  // ログイン中の画面は保存させない。書影は個人情報ではないので、ブラウザに保存させて毎回の読み込みを省く
+  if (c.get('user')) {
+    const cover = new URL(c.req.url).pathname.startsWith('/cover/');
+    if (!cover) h.set('cache-control', 'private, no-store');
+    else if (h.get('cache-control') !== 'no-store') h.set('cache-control', 'private, max-age=3600');
+  }
 };
 
 /** 状態変更リクエストのCSRF検証: Origin(同一オリジン) + セッション紐付けトークン */

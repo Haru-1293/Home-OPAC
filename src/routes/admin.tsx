@@ -17,6 +17,8 @@ import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
 import { upsertManifestation, allocateControlNumbers } from '../lib/catalog';
 import { activeShelves, setLocation } from '../lib/location';
+import { BulkMove, PickList, loadCopies } from '../views/bulkMove';
+import { SORTS, orderBy } from '../lib/search';
 import { LocationSelect, LocationForm } from '../views/location';
 import { findItemByControl, shelfName } from '../lib/circulation';
 import { parseCsv } from '../lib/csv';
@@ -154,10 +156,10 @@ admin.post('/admin/items/:n/location', async (c) => {
   return one.ok ? go(c, back, `${one.control} の所蔵場所を「${r.label}」にしました`) : go(c, back, undefined, `${one.control}: ${one.error}`);
 });
 
-/** 検索結果で選んだ冊子の場所をまとめて変える。終わったら同じ検索条件の画面に戻る */
+/** 蔵書検索・書籍一覧で選んだ冊子の場所をまとめて変える。終わったら同じ条件の画面に戻る */
 admin.post('/admin/catalog-relocate', async (c) => {
   const f = await c.req.parseBody({ all: true });
-  const raw = String(f.back ?? ''), back = /^\/catalog(\?|$)/.test(raw) ? raw : '/catalog';
+  const raw = String(f.back ?? ''), back = /^(\/admin)?\/catalog(\?|$)/.test(raw) ? raw : '/catalog';
   const nums = [...new Set([f.c ?? []].flat().map((x) => parseControl(String(x))).filter((x): x is number => !!x))];
   if (!nums.length) return go(c, back, undefined, '冊子を選んでください');
   if (nums.length > 100) return go(c, back, undefined, '一度に変更できるのは100冊までです');
@@ -246,21 +248,29 @@ admin.get('/admin/register', async (c) => {
 // ================= 書籍一覧 =================
 admin.get('/admin/catalog', async (c) => {
   const q = (c.req.query('q') || '').trim().slice(0, 100), page = Math.min(100_000, Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1));
+  const sorts = [...SORTS, ['control', '管理番号順']] as const;
+  const sort = sorts.find(([v]) => v === c.req.query('sort'))?.[0] ?? 'new';
+  // 管理番号順は、その本の一番小さい番号で並べる(冊子がない本は最後)
+  const first = "(SELECT MIN(control_number) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn')";
+  const order = sort === 'control' ? `${first} IS NULL, ${first}, m.id` : orderBy(sort);
+  const link = (s: string, p = 1) => `/admin/catalog?q=${encodeURIComponent(q)}&sort=${s}&page=${p}`;
   // instr を使う(D1の LIKE はパターンが50バイトまで)
   const cols = ['m.title', 'm.authors', 'm.isbn13', 'm.jan'];
   const where = q ? 'WHERE (' + cols.map((x) => `instr(lower(COALESCE(${x},'')), lower(?))>0`).join(' OR ') + ')' : '';
   const binds = q ? cols.map(() => q) : [];
   const total = (await c.env.DB.prepare(`SELECT COUNT(*) n FROM manifestations m ${where}`).bind(...binds).first<{ n: number }>())?.n ?? 0;
-  const rows = (await c.env.DB.prepare(`SELECT m.id,m.title,m.authors,COALESCE(m.isbn13,m.jan) isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m ${where} ORDER BY m.created_at DESC, m.id LIMIT ? OFFSET ?`).bind(...binds, PAGE_SIZE, (page - 1) * PAGE_SIZE).all<any>()).results;
+  const rows = (await c.env.DB.prepare(`SELECT m.id,m.title,m.authors,COALESCE(m.isbn13,m.jan) isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...binds, PAGE_SIZE, (page - 1) * PAGE_SIZE).all<any>()).results;
+  const copies = await loadCopies(c.env.DB, rows.map((r) => r.id)), shelves = await activeShelves(c.env.DB);
   return AL(c, '書籍一覧', (
     <Page><h1 class="pt">書籍一覧</h1><p class="hrow"><a href="/admin">← 管理機能</a><a href="/admin/register">本の登録</a></p>
-      <form method="get" class="hrow" style="margin:0 0 12px"><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
-      <p class="meta">{total}件(新着順)</p>
-      <div class="tablewrap"><table class="t books"><thead><tr><th>書名</th><th>著者</th><th>ISBN / JAN</th><th>所蔵</th><th></th></tr></thead><tbody>
+      <form method="get" class="hrow" style="margin:0 0 12px"><input type="hidden" name="sort" value={sort} /><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
+      <p class="meta">{total}件</p>
+      <nav class="sortbar" aria-label="並べ替え">{sorts.map(([v, l]) => <a href={link(v)} aria-current={sort === v ? 'true' : undefined}>{l}</a>)}</nav>
+      <BulkMove csrf={c.get('csrf')} back={link(sort, page)} shelves={shelves}><div class="tablewrap"><table class="t books"><thead><tr><th>書名</th><th>著者</th><th>ISBN / JAN</th><th>所蔵</th><th></th></tr></thead><tbody>
         {rows.length === 0 && <tr><td colspan={5} class="muted">該当する本がありません。</td></tr>}
-        {rows.map((r) => <tr><td><a href={`/books/${r.id}`}>{r.title}</a></td><td>{r.authors}</td><td>{r.isbn13}</td><td>{r.n}冊</td><td><a class="secondary small" href={`/admin/books/${r.id}`}>所蔵一覧・編集</a></td></tr>)}</tbody></table></div>
-      <Pager page={page} total={total} href={(p) => `/admin/catalog?q=${encodeURIComponent(q)}&page=${p}`} />
-    </Page>));
+        {rows.map((r) => <tr><td><a href={`/books/${r.id}`}>{r.title}</a><PickList copies={copies.filter((x) => x.mid === r.id)} /></td><td>{r.authors}</td><td>{r.isbn13}</td><td>{r.n}冊</td><td><a class="secondary small" href={`/admin/books/${r.id}`}>所蔵一覧・編集</a></td></tr>)}</tbody></table></div></BulkMove>
+      <Pager page={page} total={total} href={(p) => link(sort, p)} />
+    </Page>), ['/bulkmove.js']);
 });
 /** 所蔵(冊子)を1件登録。管理番号が先行発行済み(書誌未登録)ならそのしおりに紐付け */
 export async function registerItem(db: D1Database, manifestationId: string, control: number | null, shelfId: string | null, tier: number | null): Promise<{ ok: true; control: number } | { ok: false; error: string }> {
@@ -401,7 +411,7 @@ admin.get('/admin/books/:id', async (c) => {
   const shelves = await activeShelves(c.env.DB);
   return AL(c, m.title, (
     <Page><p class="sans"><a href="/admin/catalog" style="text-decoration:underline">← 書誌・所蔵管理</a></p><h1 class="pt">{m.title}</h1>
-      <div class="detail"><img class="cover" src={`/cover/${m.id}`} alt="" /><div class="sans">
+      <div class="detail"><img class="cover" src={`/cover/${m.id}?v=${Date.now()}`} alt="" /><div class="sans">
         <p>{[m.authors, m.publisher, m.jan ? `雑誌JAN ${m.jan}` : m.isbn13 ? `ISBN ${m.isbn13}` : 'ISBNなし'].filter(Boolean).join(' / ')}<br /><span class="muted">取得元: {m.source}</span></p>
         <form method="post" action={`/admin/books/${id}/cover-reset`}><Csrf token={csrf} /><button class="secondary small" type="submit">書影を再検索</button></form>
         <h2 class="section-title">書誌を編集</h2>

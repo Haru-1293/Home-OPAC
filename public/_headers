@@ -1,0 +1,11 @@
+# 静的ファイルをブラウザに保存させ、画面を開くたびの再確認を省く。
+# 画面のCSS/JSはデプロイ後すぐ反映されるよう短めにする(期限後1時間は、表示しながら裏で更新する)
+/*.js
+  Cache-Control: public, max-age=300, stale-while-revalidate=3600
+/*.css
+  Cache-Control: public, max-age=300, stale-while-revalidate=3600
+/vendor/*
+  ! Cache-Control
+  Cache-Control: public, max-age=604800
+/icons/*
+  Cache-Control: public, max-age=604800

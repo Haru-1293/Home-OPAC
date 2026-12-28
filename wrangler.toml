@@ -7,6 +7,11 @@ compatibility_flags = ["nodejs_compat"]
 # ビルド変数(Workers Builds の「ビルド変数とシークレット」)を読み取り、
 # wrangler.generated.toml を生成してデプロイします。直接 `wrangler deploy` しないでください。
 
+# D1は米国東部(ENAM)にある。問い合わせのたびに日本と往復しないよう、WorkerをDBの近くで実行する。
+# 画面の静的ファイルは利用者の近くから配信される。D1を別の地域に作り直したときはここも変える
+[placement]
+region = "aws:us-east-1"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"

@@ -30,6 +30,9 @@ const ORDERS: Record<string, string> = {
   author: "m.authors='', m.authors",
 };
 
+/** 一覧の並び順(SORTS の値)を ORDER BY にする。manifestations m を対象にする */
+export const orderBy = (sort: string) => (ORDERS[sort] ?? ORDERS.new) + ', m.id';
+
 /** 公開OPAC用の検索SQL。所蔵(除籍除く)のある書誌のみ */
 export function buildSearch(q: Q): { where: string; binds: (string | number)[]; order: string } {
   const conds: string[] = ["EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn')"];
@@ -64,7 +67,7 @@ export function buildSearch(q: Q): { where: string; binds: (string | number)[]; 
   if (groups.length) conds.push('(' + groups.join(q.op === 'or' ? ' OR ' : ' AND ') + ')');
   if (ndc) { binds.push(likeEscape(ndc) + '%'); conds.push("m.ndc LIKE ? ESCAPE '\\'"); }
   if (q.avail) conds.push("EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status='available')");
-  return { where: conds.join(' AND '), binds, order: (ORDERS[q.sort] ?? ORDERS.new) + ', m.id' };
+  return { where: conds.join(' AND '), binds, order: orderBy(q.sort) };
 }
 
 /** 書籍ページの著者欄を、1人ずつの表示名と検索語に分ける */

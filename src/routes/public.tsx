@@ -10,7 +10,8 @@ import { PAGE_SIZE, Pager } from '../views/pager';
 import { HomeView } from '../views/home';
 import { NDC_LABELS, ndcPath, ndcNode, ndcChildren, normalizeNdc } from '../lib/ndc';
 import { activeShelves } from '../lib/location';
-import { LocationForm, LocationSelect } from '../views/location';
+import { LocationForm } from '../views/location';
+import { BulkMove, PickList, loadCopies } from '../views/bulkMove';
 import { SearchScan } from '../views/searchScan';
 import { NdcGuide, NdcTrail } from '../views/ndc';
 import { normalizeIsbn } from '../lib/isbn';
@@ -40,8 +41,7 @@ pub.get('/catalog', async (c) => {
   const hasAdv = q.ndc || q.title || q.author || q.publisher || q.isbn || q.avail || q.op === 'or' || url.searchParams.get('adv') === '1';
   // 管理者には冊子ごとのチェックボックスを出し、場所をまとめて変えられるようにする
   const admin = c.get('user')?.role === 'admin' && rows.length > 0;
-  const copies = admin ? (await c.env.DB.prepare(`SELECT i.manifestation_id mid,i.control_number n,i.status,i.tier,s.kind sk,s.number sn FROM items i LEFT JOIN shelves s ON s.id=i.shelf_id
-    WHERE i.status<>'withdrawn' AND i.manifestation_id IN (${rows.map(() => '?').join(',')}) ORDER BY i.control_number`).bind(...rows.map((r) => r.id)).all<any>()).results : [];
+  const copies = admin ? await loadCopies(c.env.DB, rows.map((r) => r.id)) : [];
   const shelves = admin ? await activeShelves(c.env.DB) : [];
   const sortUrl = (v: string) => { const u = new URL(url); u.searchParams.delete('page'); u.searchParams.set('sort', v); return '/catalog?' + u.searchParams.toString(); };
   return L(c, '蔵書検索', 'catalog', (
@@ -78,17 +78,11 @@ pub.get('/catalog', async (c) => {
             <div><h3><a href={`/books/${r.id}`}>{r.title}</a></h3>
               <div class="meta">{r.authors}{r.publisher ? ` / ${r.publisher}` : ''}{r.pub_date ? ` / ${r.pub_date}` : ''}</div>
               <div class="meta">{r.isbn13 && <>ISBN {r.isbn13}</>}{r.series ? ` ・ シリーズ: ${r.series}` : ''}</div>
-              {admin && <ul class="pick sans">{copies.filter((x) => x.mid === r.id).map((x) => <li><label><input type="checkbox" name="c" value={x.n} /><span>{formatControl(x.n)}</span><span class="muted">{shelfName(x.sk, x.sn) ? `${shelfName(x.sk, x.sn)}・${x.tier}段` : '場所未登録'}{x.status === 'on_loan' ? '(貸出中)' : ''}</span></label></li>)}</ul>}</div>
+              {admin && <PickList copies={copies.filter((x) => x.mid === r.id)} />}</div>
             <div class="sans" style="text-align:right">{r.avail > 0 ? <span class="badge">貸出可能 {r.avail}/{r.total}</span> : <span class="badge loan">貸出中 0/{r.total}</span>}</div>
           </div>));
         if (!admin) return list;
-        return (
-          <form method="post" action="/admin/catalog-relocate" id="bulkMove">
-            <Csrf token={c.get('csrf')} /><input type="hidden" name="back" value={url.pathname + url.search} />
-            <label class="pickall sans" hidden><input type="checkbox" id="pickAll" />このページの冊子をすべて選択</label>
-            {list}
-            <div class="bulkbar sans noprint"><span id="pickCount" role="status">冊子を選んで場所を変更</span><LocationSelect shelves={shelves} name="location" /><button class="primary" type="submit" id="pickGo">場所を変更</button></div>
-          </form>);
+        return <BulkMove csrf={c.get('csrf')} back={url.pathname + url.search} shelves={shelves}>{list}</BulkMove>;
       })()}
       <Pager page={q.page} total={total} href={qs} />
     </Page>), ['/ndcguide.js', '/scanner.js', '/searchscan.js', ...(admin ? ['/bulkmove.js'] : [])]);
@@ -163,6 +157,9 @@ pub.get('/books/:id', async (c) => {
 // ---------- 書影プロキシ(パススルー+キャッシュ) ----------
 pub.get('/cover/:id', async (c) => {
   const id = c.req.param('id');
+  // キャッシュがあればDBに問い合わせずに返す。cache の応答はヘッダを変えられないので作り直す
+  const cache = (caches as any).default as Cache; const key = new Request(new URL('/cover-cache/' + id, c.req.url).toString());
+  const hit = await cache.match(key); if (hit) return new Response(hit.body, hit);
   const m = await c.env.DB.prepare('SELECT isbn13,cover_url,cover_failed_urls FROM manifestations WHERE id=?').bind(id).first<{ isbn13: string | null; cover_url: string | null; cover_failed_urls: string }>();
   const placeholder = async () => {
     const ph = await getSetting(c.env.DB, 'placeholder_cover_data', '');
@@ -171,8 +168,6 @@ pub.get('/cover/:id', async (c) => {
     return new Response(PLACEHOLDER_SVG, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=300' } });
   };
   if (!m) return placeholder();
-  const cache = (caches as any).default as Cache; const key = new Request(new URL('/cover-cache/' + id, c.req.url).toString());
-  const hit = await cache.match(key); if (hit) return hit;
   const failed: string[] = JSON.parse(m.cover_failed_urls || '[]');
   let transient = false;
   for (const u of coverCandidates(m.isbn13, m.cover_url)) {
