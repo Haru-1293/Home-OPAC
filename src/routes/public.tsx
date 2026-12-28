@@ -6,6 +6,7 @@ import { enabledProviders, startOidc, finishOidc, resolveLogin, createSession, l
 import { sha256Hex, fromB64url } from '../lib/crypto';
 import { getSetting, getSettingInt, audit, likeEscape, jstDate } from '../lib/db';
 import { getCoverCache } from '../lib/coverCache';
+import { logoUrl, hasCustomLogo, readLogo } from '../lib/logo';
 import { parseQuery, buildSearch, splitAuthors, SORTS, FIELDS } from '../lib/search';
 import { PAGE_SIZE, Pager } from '../views/pager';
 import { HomeView } from '../views/home';
@@ -190,12 +191,22 @@ pub.get('/cover/:id', async (c) => {
   return res;
 });
 
+// ---------- サイトロゴ ----------
+pub.get('/logo', async (c) => {
+  const png = await readLogo(c.env.DB);
+  if (!png) return c.redirect('/icons/icon.svg');
+  // URLの ?v= が版ごとに変わるので長く保存してよい
+  return new Response(png, { headers: { 'content-type': 'image/png', 'cache-control': c.req.query('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=300' } });
+});
+
 // ---------- ホーム画面への追加 ----------
 pub.get('/manifest.webmanifest', (c) => {
   const name = c.env.APP_NAME || '私の図書室';
   const icon = (file: string, size: number, purpose: string) => ({ src: `/icons/${file}`, sizes: `${size}x${size}`, type: 'image/png', purpose });
+  const icons = hasCustomLogo() ? [{ src: logoUrl(), sizes: '512x512', type: 'image/png', purpose: 'any' }]
+    : [icon('icon-192.png', 192, 'any'), icon('icon-512.png', 512, 'any'), icon('icon-512.png', 512, 'maskable')];
   return new Response(JSON.stringify({ name, short_name: name, lang: 'ja', start_url: '/', scope: '/', display: 'standalone', background_color: '#f5f6f8', theme_color: '#1f4e79',
-    icons: [icon('icon-192.png', 192, 'any'), icon('icon-512.png', 512, 'any'), icon('icon-512.png', 512, 'maskable')] }),
+    icons }),
     { headers: { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
 });
 

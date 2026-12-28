@@ -2,6 +2,7 @@ import type { Child } from 'hono/jsx';
 import type { SessionUser } from '../env';
 import { Icon, type IconName } from './icons';
 import { ADMIN_MENU } from './adminMenu';
+import { logoUrl, hasCustomLogo } from '../lib/logo';
 
 export interface LayoutProps { title: string; user: SessionUser | null; csrf: string; active?: 'home' | 'catalog' | 'my' | 'admin' | ''; ok?: string; err?: string; scripts?: string[]; children?: Child; appName?: string; noHeader?: boolean }
 export const Csrf = ({ token }: { token: string }) => <input type="hidden" name="_csrf" value={token} />;
@@ -25,8 +26,8 @@ export function Layout(p: LayoutProps) {
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-title" content={name} />
         <link rel="manifest" href="/manifest.webmanifest" />
-        <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
-        <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+        <link rel="icon" href={logoUrl()} type={hasCustomLogo() ? 'image/png' : 'image/svg+xml'} />
+        <link rel="apple-touch-icon" href={hasCustomLogo() ? logoUrl() : '/icons/apple-touch-icon.png'} />
         <link rel="stylesheet" href="/vendor/bootstrap.min.css" />
         <link rel="stylesheet" href="/style.css" />
       </head>
@@ -34,7 +35,7 @@ export function Layout(p: LayoutProps) {
         <header class="site noprint">
           <nav class="navbar navbar-expand-lg navbar-dark" aria-label="メイン">
             <div class="container">
-              <a class="navbar-brand" href="/">{name}</a>
+              <a class="navbar-brand" href="/"><img src={logoUrl()} alt="" width="32" height="32" /><span>{name}</span></a>
               <ul class="navbar-nav me-auto d-none d-lg-flex">
                 {nav('/', 'ホーム', p.active === 'home')}
                 {nav('/catalog', '蔵書検索', p.active === 'catalog')}

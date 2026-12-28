@@ -5,6 +5,7 @@ import { AL, go } from './admin';
 import { requireAdmin } from '../middleware';
 import { audit, getSetting, setSetting, addMs, ts, jstDate } from '../lib/db';
 import { formatControl, parseControl } from '../lib/control';
+import { logoUrl, hasCustomLogo, saveLogo, isSquarePng, LOGO_MAX_BYTES } from '../lib/logo';
 import { COVER_UNITS, coverSeconds, getCoverCache, setCoverCache } from '../lib/coverCache';
 import { loanItem, returnItem, renewItem, findItemByControl } from '../lib/circulation';
 import { generateCode, randomToken, sha256Hex, uuid, b64url, sha256B64url } from '../lib/crypto';
@@ -204,6 +205,11 @@ admin2.get('/admin/settings', async (c) => {
       <div class="box sans"><h2>貸出ルール</h2><form method="post" action="/admin/settings" class="stack"><Csrf token={csrf} />
         <F k="loan_days" l="貸出期間(日)" v={await g('loan_days', '14')} /><F k="renew_days" l="延長1回あたりの日数" v={await g('renew_days', '14')} /><F k="max_renewals" l="延長できる回数" v={await g('max_renewals', '2')} /><F k="max_loans" l="1人あたりの貸出上限冊数" v={await g('max_loans', '10')} />
         <div><button class="primary" type="submit">保存</button></div></form></div>
+      <div class="box sans"><h2>サイトロゴ</h2><p class="muted" style="font-size:12px">ヘッダー、ブラウザのタブ、ホーム画面に追加したときのアイコンに使います。選んだ画像は正方形に調整します(余白は白)。追加済みのホーム画面のアイコンは、追加し直すと変わります。</p>
+        <p class="logo-now"><img src={logoUrl()} alt="現在のロゴ" width="64" height="64" /><span class="muted">{hasCustomLogo() ? '現在: 設定した画像' : '現在: 標準のロゴ'}</span></p>
+        <form method="post" action="/admin/settings/logo" enctype="multipart/form-data" class="stack"><Csrf token={csrf} /><input type="file" id="logoFile" name="file" accept="image/*" aria-label="ロゴの画像" />
+          <div id="logoMsg" class="muted" role="status" style="font-size:12px"></div>
+          <div class="hrow"><button class="primary" type="submit" id="logoSave">ロゴを保存</button>{hasCustomLogo() && <button class="secondary" type="submit" name="clear" value="1">標準に戻す</button>}</div></form></div>
       <div class="box sans"><h2>書影のキャッシュ期間</h2><p class="muted" style="font-size:12px">一度読み込んだ書影を保存しておく期間です(1分〜365日)。長いほど表示が速く、書影の差し替えが反映されるまでの時間も長くなります。短くした場合、端末に保存済みの書影は元の期限まで残ります。</p>
         <form method="post" action="/admin/settings/cover-cache" class="hrow"><Csrf token={csrf} />
           <input type="number" name="value" min={1} max={525600} value={cover.value} required aria-label="キャッシュ期間" style="width:120px" />
@@ -211,12 +217,21 @@ admin2.get('/admin/settings', async (c) => {
           <button class="primary" type="submit">保存</button></form></div>
       <div class="box sans"><h2>代替書影</h2><p class="muted" style="font-size:12px">全ての取得元で書影が取得できなかった場合に表示する画像(PNG/JPEG/WebP、200KBまで)。{hasPh ? '現在: 設定済み' : '現在: 標準の代替画像'}</p>
         <form method="post" action="/admin/settings/placeholder" enctype="multipart/form-data" class="stack"><Csrf token={csrf} /><input type="file" name="file" accept="image/png,image/jpeg,image/webp" /><div class="hrow"><button class="primary" type="submit">アップロード</button>{hasPh && <button class="secondary" type="submit" name="clear" value="1">標準に戻す</button>}</div></form></div>
-    </Page>));
+    </Page>), ['/logo.js']);
 });
 admin2.post('/admin/settings', async (c) => {
   const f = await c.req.parseBody();
   for (const k of ['loan_days', 'renew_days', 'max_renewals', 'max_loans']) { const n = parseInt(String(f[k] ?? ''), 10); if (!Number.isInteger(n) || n < 0 || n > 365 || ((k === 'loan_days' || k === 'renew_days' || k === 'max_loans') && n < 1)) return go(c, '/admin/settings', undefined, `${k} の値が不正です`); await setSetting(c.env.DB, k, String(n)); }
   await audit(c.env.DB, c.get('user'), 'settings_update'); return go(c, '/admin/settings', '保存しました');
+});
+admin2.post('/admin/settings/logo', async (c) => {
+  const f = await c.req.parseBody(), back = '/admin/settings';
+  if (f.clear) { await saveLogo(c.env.DB, null); await audit(c.env.DB, c.get('user'), 'site_logo_clear'); return go(c, back, '標準のロゴに戻しました'); }
+  const file = f.file; if (!(file instanceof File) || !file.size) return go(c, back, undefined, '画像を選択してください');
+  if (file.size > LOGO_MAX_BYTES) return go(c, back, undefined, '画像が大きすぎます(600KBまで)');
+  const png = new Uint8Array(await file.arrayBuffer());
+  if (!isSquarePng(png)) return go(c, back, undefined, '正方形(192〜1024px)のPNGにできませんでした。JavaScriptを有効にして、画像を選び直してください');
+  await saveLogo(c.env.DB, png); await audit(c.env.DB, c.get('user'), 'site_logo'); return go(c, back, 'ロゴを変更しました');
 });
 admin2.post('/admin/settings/cover-cache', async (c) => {
   const f = await c.req.parseBody(), value = String(f.value ?? '').trim(), unit = String(f.unit ?? '');
