@@ -63,7 +63,7 @@ export function Layout(p: LayoutProps) {
           {p.err && <div class="flash err" role="alert">{p.err}</div>}
           {p.children}
         </main>
-        <footer class="site noprint">{name} 蔵書検索・貸出管理システム<br />書誌情報: openBD、国立国会図書館サーチ、Google Books<br />分類名: 日本十進分類法 新訂9版(日本図書館協会、CC BY)</footer>
+        <footer class="site noprint">{name} 蔵書検索・貸出管理システム<br />書誌情報: openBD、国立国会図書館サーチAPI(CC BY)、Google Books<br />分類名: 日本十進分類法 新訂9版(日本図書館協会、CC BY)</footer>
         <nav class="tabbar noprint" aria-label="主な操作">
           <Tab href="/" icon="house" label="ホーム" on={p.active === 'home'} />
           <Tab href="/catalog?adv=1" icon="search" label="さがす" on={p.active === 'catalog'} />

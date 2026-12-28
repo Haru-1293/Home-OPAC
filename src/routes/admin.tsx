@@ -11,7 +11,7 @@ import { PAGE_SIZE, Pager } from '../views/pager';
 import { formatControl, parseControl, controlDigits } from '../lib/control';
 import { code128Svg } from '../lib/code128';
 import { qrSvg } from '../lib/qr';
-import { lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup } from '../lib/books';
+import { fromNdl, lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup } from '../lib/books';
 import { normalizeIsbn } from '../lib/isbn';
 import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
@@ -169,6 +169,24 @@ admin.post('/admin/catalog-relocate', async (c) => {
   return go(c, back, done ? `${done}冊の所蔵場所を「${r.label}」にしました` : undefined, ng.length ? ng.map((x) => `${x.control}: ${x.error}`).join('、') : undefined);
 });
 
+/** 分類番号がない本に、国立国会図書館から後から付ける。1回の呼び出しで NDC_STEP 冊を順に問い合わせる(public/ndcfill.js が繰り返し呼ぶ) */
+const NDC_STEP = 5;
+const NO_NDC = "isbn13 IS NOT NULL AND COALESCE(ndc,'')=''";
+admin.post('/admin/api/ndc-fill', async (c) => {
+  const db = c.env.DB, f = await c.req.json<{ after?: string }>().catch(() => ({} as { after?: string }));
+  const rows = (await db.prepare(`SELECT id,isbn13,title FROM manifestations WHERE ${NO_NDC} AND id>? ORDER BY id LIMIT ?`).bind(String(f.after ?? ''), NDC_STEP).all<{ id: string; isbn13: string; title: string }>()).results;
+  const results: { title: string; ndc?: string; reason?: string; error?: boolean }[] = [];
+  for (const r of rows) {
+    const report: string[] = [], d = await fromNdl(r.isbn13, report);
+    if (d?.ndc) {
+      await db.prepare("UPDATE manifestations SET ndc=?, title_kana=COALESCE(title_kana,?), subjects=COALESCE(subjects,?), updated_at=datetime('now') WHERE id=?").bind(d.ndc, d.titleKana ?? null, d.subjects ?? null, r.id).run();
+      results.push({ title: r.title, ndc: d.ndc });
+    } else results.push({ title: r.title, reason: report[0] ?? (d ? '国立国会図書館の書誌に分類番号がありません' : '国立国会図書館に該当する書誌がありません'), error: report.length > 0 });
+  }
+  if (results.some((x) => x.ndc)) await audit(db, c.get('user'), 'ndc_fill', undefined, { count: results.filter((x) => x.ndc).length });
+  return c.json({ ok: true, results, next: rows.length === NDC_STEP ? rows[rows.length - 1]!.id : null });
+});
+
 /** 管理番号の連続読み取り欄。カメラはページを開くと起動する(public/itemscan.js) */
 const ScanBox = () => (
   <div class="box sans">
@@ -261,16 +279,20 @@ admin.get('/admin/catalog', async (c) => {
   const total = (await c.env.DB.prepare(`SELECT COUNT(*) n FROM manifestations m ${where}`).bind(...binds).first<{ n: number }>())?.n ?? 0;
   const rows = (await c.env.DB.prepare(`SELECT m.id,m.title,m.authors,COALESCE(m.isbn13,m.jan) isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...binds, PAGE_SIZE, (page - 1) * PAGE_SIZE).all<any>()).results;
   const copies = await loadCopies(c.env.DB, rows.map((r) => r.id)), shelves = await activeShelves(c.env.DB);
+  const noNdc = (await c.env.DB.prepare(`SELECT COUNT(*) n FROM manifestations WHERE ${NO_NDC}`).first<{ n: number }>())?.n ?? 0;
   return AL(c, '書籍一覧', (
     <Page><h1 class="pt">書籍一覧</h1><p class="hrow"><a href="/admin">← 管理機能</a><a href="/admin/register">本の登録</a></p>
       <form method="get" class="hrow" style="margin:0 0 12px"><input type="hidden" name="sort" value={sort} /><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
+      {noNdc > 0 && <div class="box sans" id="ndcFill"><p style="margin:0 0 8px">分類番号(NDC)がない本が{noNdc}冊あります。</p>
+        <button type="button" class="secondary" id="ndcGo" data-total={noNdc}>国立国会図書館から取得</button>
+        <p class="muted" id="ndcMsg" role="status" style="margin:8px 0 0;font-size:13px"></p><ul class="muted" id="ndcNg" style="font-size:12px;margin:4px 0 0"></ul></div>}
       <p class="meta">{total}件</p>
       <nav class="sortbar" aria-label="並べ替え">{sorts.map(([v, l]) => <a href={link(v)} aria-current={sort === v ? 'true' : undefined}>{l}</a>)}</nav>
       <BulkMove csrf={c.get('csrf')} back={link(sort, page)} shelves={shelves}><div class="tablewrap"><table class="t books"><thead><tr><th>書名</th><th>著者</th><th>ISBN / JAN</th><th>所蔵</th><th></th></tr></thead><tbody>
         {rows.length === 0 && <tr><td colspan={5} class="muted">該当する本がありません。</td></tr>}
         {rows.map((r) => <tr><td><a href={`/books/${r.id}`}>{r.title}</a><PickList copies={copies.filter((x) => x.mid === r.id)} /></td><td>{r.authors}</td><td>{r.isbn13}</td><td>{r.n}冊</td><td><a class="secondary small" href={`/admin/books/${r.id}`}>所蔵一覧・編集</a></td></tr>)}</tbody></table></div></BulkMove>
       <Pager page={page} total={total} href={(p) => link(sort, p)} />
-    </Page>), ['/bulkmove.js']);
+    </Page>), ['/bulkmove.js', '/ndcfill.js']);
 });
 /** 所蔵(冊子)を1件登録。管理番号が先行発行済み(書誌未登録)ならそのしおりに紐付け */
 export async function registerItem(db: D1Database, manifestationId: string, control: number | null, shelfId: string | null, tier: number | null): Promise<{ ok: true; control: number } | { ok: false; error: string }> {

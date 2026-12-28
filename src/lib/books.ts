@@ -45,16 +45,28 @@ function parseOpenBD(entry: OpenBdEntry | undefined): Partial<BiblioData> | null
 export async function fromOpenBD(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
   return parseOpenBD((await fetchOpenBD([isbn], report))[0]);
 }
-/** 国立国会図書館サーチ OpenSearch。出典: 国立国会図書館サーチ */
+/** dc:subject の分類番号。版が指定されたもの(dcndl:NDC10 など)は新しい版を優先する */
+function pickNdc(item: string): string | undefined {
+  for (const v of ['10', '9', '8']) {
+    const m = new RegExp(`<dc:subject[^>]*xsi:type="dcndl:NDC${v}"[^>]*>\\s*([0-9][0-9.]*)\\s*</dc:subject>`).exec(item);
+    if (m) return m[1];
+  }
+  return tagAll(item, 'dc:subject').find((x) => /^\d{3}(\.\d+)?$/.test(x));
+}
+/**
+ * 国立国会図書館サーチ OpenSearch。出典: 国立国会図書館サーチ
+ * 対象は国立国会図書館の蔵書データ(iss-ndl-opac。CC BYで利用申請が不要)に絞る。
+ * 同じISBNに複数の書誌があるときは、分類番号を持つものを使う
+ */
 export async function fromNdl(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
-  const t = await fetchText(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}&cnt=1`, '国立国会図書館', report);
+  const t = await fetchText(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}&dpid=iss-ndl-opac&cnt=5`, '国立国会図書館', report);
   if (!t) return null;
-  const item = /<item>([\s\S]*?)<\/item>/.exec(t)?.[1]; if (!item) return null;
-  const title = tagAll(item, 'dc:title')[0]; if (!title) return null;
+  const items = [...t.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]!).filter((x) => tagAll(x, 'dc:title')[0]);
+  const item = items.find((x) => pickNdc(x)) ?? items[0]; if (!item) return null;
   const issued = tagAll(item, 'dcterms:issued')[0];
-  return { title, titleKana: tagAll(item, 'dcndl:titleTranscription')[0], authors: tagAll(item, 'dc:creator').join('; '), publisher: tagAll(item, 'dc:publisher')[0] || '',
+  return { title: tagAll(item, 'dc:title')[0]!, titleKana: tagAll(item, 'dcndl:titleTranscription')[0], authors: tagAll(item, 'dc:creator').join('; '), publisher: tagAll(item, 'dc:publisher')[0] || '',
     pubDate: issued, series: tagAll(item, 'dcndl:seriesTitle')[0], subjects: tagAll(item, 'dc:subject').filter((x) => !/^NDC|^[0-9.]+$/.test(x)).slice(0, 10).join('; ') || undefined,
-    ndc: tagAll(item, 'dc:subject').find((x) => /^[0-9.]+$/.test(x)), source: '国立国会図書館サーチ' };
+    ndc: pickNdc(item), source: '国立国会図書館サーチ' };
 }
 /** Google Books */
 export async function fromGoogle(isbn: string, report: string[] = [], apiKey?: string): Promise<Partial<BiblioData> | null> {
@@ -95,15 +107,34 @@ export async function lookupIsbns(isbns: string[], googleKey?: string): Promise<
   const list = [...new Set(isbns)].slice(0, LOOKUP_BATCH_MAX), out = new Map<string, Lookup>();
   if (!list.length) return out;
   const bdReport: string[] = [], bd = await fetchOpenBD(list, bdReport);
-  // 応答ヘッダ待ちの同時接続は6本までなので、3冊(×2取得元)ずつ進める。待ち行列に並ぶ時間で時間切れにしないため
-  for (let i = 0; i < list.length; i += 3) {
-    await Promise.all(list.slice(i, i + 3).map(async (isbn, k) => {
-      const report: string[] = [], openbd = parseOpenBD(bd[i + k]);
-      if (!openbd?.title) report.push(bdReport[0] ?? 'openBD: 該当なし');
-      const rest = await Promise.all([askSource('国立国会図書館', report, (r) => fromNdl(isbn, r)), askSource('Google Books', report, (r) => fromGoogle(isbn, r, googleKey))]);
-      out.set(isbn, { data: mergeSources(isbn, [openbd, ...rest], report), report });
-    }));
-  }
+  // 国立国会図書館は同時の問い合わせを避けるよう案内しているので1冊ずつ。続けて失敗したら残りは問い合わせない
+  const ndl = new Map<string, { data: Source; report: string[] }>();
+  const askNdl = async () => {
+    let failed = 0;
+    for (const isbn of list) {
+      const own: string[] = [];
+      if (failed >= 2) { ndl.set(isbn, { data: null, report: ['国立国会図書館: 続けて失敗したため中断'] }); continue; }
+      const data = await askSource('国立国会図書館', own, (r) => fromNdl(isbn, r));
+      failed = own.some((x) => /HTTP|時間切れ|接続失敗/.test(x)) ? failed + 1 : 0;
+      ndl.set(isbn, { data, report: own });
+    }
+  };
+  // Google Books は3冊ずつ(応答ヘッダ待ちの同時接続は6本まで)
+  const google = new Map<string, { data: Source; report: string[] }>();
+  const askGoogle = async () => {
+    for (let i = 0; i < list.length; i += 3) {
+      await Promise.all(list.slice(i, i + 3).map(async (isbn) => {
+        const own: string[] = [];
+        google.set(isbn, { data: await askSource('Google Books', own, (r) => fromGoogle(isbn, r, googleKey)), report: own });
+      }));
+    }
+  };
+  await Promise.all([askNdl(), askGoogle()]);
+  list.forEach((isbn, i) => {
+    const openbd = parseOpenBD(bd[i]), n = ndl.get(isbn)!, g = google.get(isbn)!;
+    const report = [...(openbd?.title ? [] : [bdReport[0] ?? 'openBD: 該当なし']), ...n.report, ...g.report];
+    out.set(isbn, { data: mergeSources(isbn, [openbd, n.data, g.data], report), report });
+  });
   return out;
 }
 export async function lookupIsbn(raw: string, report: string[] = [], googleKey?: string): Promise<BiblioData | null> {
