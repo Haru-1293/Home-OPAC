@@ -18,7 +18,7 @@ export const sessionMw: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (c.get('user')) {
     const cover = new URL(c.req.url).pathname.startsWith('/cover/');
     if (!cover) h.set('cache-control', 'private, no-store');
-    else if (h.get('cache-control') !== 'no-store') h.set('cache-control', 'private, max-age=3600');
+    else h.set('cache-control', (h.get('cache-control') || 'no-store').replace('public', 'private'));
   }
 };
 

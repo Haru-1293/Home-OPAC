@@ -5,6 +5,7 @@ import { AL, go } from './admin';
 import { requireAdmin } from '../middleware';
 import { audit, getSetting, setSetting, addMs, ts, jstDate } from '../lib/db';
 import { formatControl, parseControl } from '../lib/control';
+import { COVER_UNITS, coverSeconds, getCoverCache, setCoverCache } from '../lib/coverCache';
 import { loanItem, returnItem, renewItem, findItemByControl } from '../lib/circulation';
 import { generateCode, randomToken, sha256Hex, uuid, b64url, sha256B64url } from '../lib/crypto';
 import { ADMIN_INVITE_TTL_MS, baseUrl, newCardId } from '../lib/auth';
@@ -196,12 +197,18 @@ admin2.post('/admin/users/:id/reissue-card', async (c) => { await c.env.DB.prepa
 admin2.get('/admin/settings', async (c) => {
   const db = c.env.DB, csrf = c.get('csrf'); const g = (k: string, d: string) => getSetting(db, k, d);
   const hasPh = !!(await g('placeholder_cover_data', ''));
+  const cover = await getCoverCache(db);
   const F = ({ k, l, v }: { k: string; l: string; v: string }) => <label class="f">{l}<input type="number" name={k} min={0} max={365} value={v} required /></label>;
   return AL(c, '設定', (
     <Page narrow><h1 class="pt">設定</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
       <div class="box sans"><h2>貸出ルール</h2><form method="post" action="/admin/settings" class="stack"><Csrf token={csrf} />
         <F k="loan_days" l="貸出期間(日)" v={await g('loan_days', '14')} /><F k="renew_days" l="延長1回あたりの日数" v={await g('renew_days', '14')} /><F k="max_renewals" l="延長できる回数" v={await g('max_renewals', '2')} /><F k="max_loans" l="1人あたりの貸出上限冊数" v={await g('max_loans', '10')} />
         <div><button class="primary" type="submit">保存</button></div></form></div>
+      <div class="box sans"><h2>書影のキャッシュ期間</h2><p class="muted" style="font-size:12px">一度読み込んだ書影を保存しておく期間です(1分〜365日)。長いほど表示が速く、書影の差し替えが反映されるまでの時間も長くなります。短くした場合、端末に保存済みの書影は元の期限まで残ります。</p>
+        <form method="post" action="/admin/settings/cover-cache" class="hrow"><Csrf token={csrf} />
+          <input type="number" name="value" min={1} max={525600} value={cover.value} required aria-label="キャッシュ期間" style="width:120px" />
+          <select name="unit" aria-label="単位" style="width:auto">{COVER_UNITS.map(([v, l]) => <option value={v} selected={v === cover.unit}>{l}</option>)}</select>
+          <button class="primary" type="submit">保存</button></form></div>
       <div class="box sans"><h2>代替書影</h2><p class="muted" style="font-size:12px">全ての取得元で書影が取得できなかった場合に表示する画像(PNG/JPEG/WebP、200KBまで)。{hasPh ? '現在: 設定済み' : '現在: 標準の代替画像'}</p>
         <form method="post" action="/admin/settings/placeholder" enctype="multipart/form-data" class="stack"><Csrf token={csrf} /><input type="file" name="file" accept="image/png,image/jpeg,image/webp" /><div class="hrow"><button class="primary" type="submit">アップロード</button>{hasPh && <button class="secondary" type="submit" name="clear" value="1">標準に戻す</button>}</div></form></div>
     </Page>));
@@ -210,6 +217,11 @@ admin2.post('/admin/settings', async (c) => {
   const f = await c.req.parseBody();
   for (const k of ['loan_days', 'renew_days', 'max_renewals', 'max_loans']) { const n = parseInt(String(f[k] ?? ''), 10); if (!Number.isInteger(n) || n < 0 || n > 365 || ((k === 'loan_days' || k === 'renew_days' || k === 'max_loans') && n < 1)) return go(c, '/admin/settings', undefined, `${k} の値が不正です`); await setSetting(c.env.DB, k, String(n)); }
   await audit(c.env.DB, c.get('user'), 'settings_update'); return go(c, '/admin/settings', '保存しました');
+});
+admin2.post('/admin/settings/cover-cache', async (c) => {
+  const f = await c.req.parseBody(), value = String(f.value ?? '').trim(), unit = String(f.unit ?? '');
+  if (!coverSeconds(value, unit)) return go(c, '/admin/settings', undefined, 'キャッシュ期間は1分〜365日の範囲で指定してください');
+  await setCoverCache(c.env.DB, value, unit); await audit(c.env.DB, c.get('user'), 'cover_cache', undefined, { value, unit }); return go(c, '/admin/settings', '保存しました');
 });
 admin2.post('/admin/settings/placeholder', async (c) => {
   const f = await c.req.parseBody();

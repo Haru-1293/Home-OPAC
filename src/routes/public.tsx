@@ -5,6 +5,7 @@ import { Layout, Page, Csrf, statusBadge, clip } from '../views/layout';
 import { enabledProviders, startOidc, finishOidc, resolveLogin, createSession, linkIdentity, AuthError, safeReturn, destroySession, SESSION_TTL_MS, STATE_TTL_MS, baseUrl, type ProviderId, type StartOpts } from '../lib/auth';
 import { sha256Hex, fromB64url } from '../lib/crypto';
 import { getSetting, getSettingInt, audit, likeEscape, jstDate } from '../lib/db';
+import { getCoverCache } from '../lib/coverCache';
 import { parseQuery, buildSearch, splitAuthors, SORTS, FIELDS } from '../lib/search';
 import { PAGE_SIZE, Pager } from '../views/pager';
 import { HomeView } from '../views/home';
@@ -157,15 +158,17 @@ pub.get('/books/:id', async (c) => {
 // ---------- 書影プロキシ(パススルー+キャッシュ) ----------
 pub.get('/cover/:id', async (c) => {
   const id = c.req.param('id');
-  // キャッシュがあればDBに問い合わせずに返す。cache の応答はヘッダを変えられないので作り直す
+  const ttl = (await getCoverCache(c.env.DB)).seconds;
   const cache = (caches as any).default as Cache; const key = new Request(new URL('/cover-cache/' + id, c.req.url).toString());
-  const hit = await cache.match(key); if (hit) return new Response(hit.body, hit);
+  // 設定した期間内のキャッシュだけを使う(期間を短くした場合もすぐ効くように、保存した時刻で判定する)
+  const hit = await cache.match(key), age = hit ? Math.floor((Date.now() - Number(hit.headers.get('x-cached-at') || 0)) / 1000) : ttl;
+  if (hit && age < ttl) return new Response(hit.body, { headers: { 'content-type': hit.headers.get('content-type') || 'image/jpeg', 'cache-control': `public, max-age=${ttl - age}` } });
   const m = await c.env.DB.prepare('SELECT isbn13,cover_url,cover_failed_urls FROM manifestations WHERE id=?').bind(id).first<{ isbn13: string | null; cover_url: string | null; cover_failed_urls: string }>();
   const placeholder = async () => {
     const ph = await getSetting(c.env.DB, 'placeholder_cover_data', '');
     const [type, data] = ph.split(';');
-    if (type && data && /^image\/(png|jpeg|webp)$/.test(type)) return new Response(fromB64url(data), { headers: { 'content-type': type, 'cache-control': 'public, max-age=300' } });
-    return new Response(PLACEHOLDER_SVG, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=300' } });
+    if (type && data && /^image\/(png|jpeg|webp)$/.test(type)) return new Response(fromB64url(data), { headers: { 'content-type': type, 'cache-control': `public, max-age=${Math.min(300, ttl)}` } });
+    return new Response(PLACEHOLDER_SVG, { headers: { 'content-type': 'image/svg+xml', 'cache-control': `public, max-age=${Math.min(300, ttl)}` } });
   };
   if (!m) return placeholder();
   const failed: string[] = JSON.parse(m.cover_failed_urls || '[]');
@@ -175,8 +178,9 @@ pub.get('/cover/:id', async (c) => {
     const r = await fetchCover(u);
     if (r.ok) {
       if (u !== m.cover_url) await c.env.DB.prepare('UPDATE manifestations SET cover_url=? WHERE id=?').bind(u, id).run();
-      const res = new Response(r.body, { headers: { 'content-type': r.type, 'cache-control': 'public, max-age=86400' } });
-      c.executionCtx.waitUntil(cache.put(key, res.clone())); return res;
+      const headers = { 'content-type': r.type, 'cache-control': `public, max-age=${ttl}` };
+      c.executionCtx.waitUntil(cache.put(key, new Response(r.body, { headers: { ...headers, 'x-cached-at': String(Date.now()) } })));
+      return new Response(r.body, { headers });
     }
     if (r.permanent) { failed.push(u); await c.env.DB.prepare("UPDATE manifestations SET cover_failed_urls=?, cover_url=CASE WHEN cover_url=? THEN NULL ELSE cover_url END WHERE id=?").bind(JSON.stringify(failed), u, id).run(); }
     else transient = true; // 一時障害は失敗として記録せず、キャッシュもしない
