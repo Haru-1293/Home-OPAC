@@ -10,6 +10,8 @@ import { admin } from './routes/admin';
 import { admin2 } from './routes/admin2';
 import { sendDueNotices, runMailJobs } from './lib/notify';
 import { requests } from './routes/requests';
+import { notices } from './routes/notices';
+import { pruneNotices } from './lib/notices';
 import { markArrived, notifyArrived } from './lib/requests';
 
 const app = new Hono<AppEnv>();
@@ -37,6 +39,7 @@ app.route('/', passkey);
 app.route('/', admin);
 app.route('/', admin2);
 app.route('/', requests);
+app.route('/', notices);
 app.notFound((c) => c.text('ページが見つかりません', 404));
 app.onError((err, c) => { console.error('unhandled', err); return c.text('サーバーエラーが発生しました', 500); });
 
@@ -45,6 +48,6 @@ export default {
   // 5分ごとに送信待ちのメールを送る。毎日9:00(JST)の回は期限の通知も作る。wrangler.toml の [triggers] を参照
   async scheduled(e: ScheduledController, env: Bindings, ctx: ExecutionContext) {
     const t = new Date(e.scheduledTime), daily = t.getUTCHours() === 0 && t.getUTCMinutes() === 0;
-    ctx.waitUntil((async () => { if (daily) await sendDueNotices(env); await runMailJobs(env, 10); })());
+    ctx.waitUntil((async () => { if (daily) { await sendDueNotices(env); await pruneNotices(env.DB); } await runMailJobs(env, 10); })());
   },
 };

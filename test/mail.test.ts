@@ -93,6 +93,43 @@ describe('HTMLメール', () => {
   });
 });
 
+describe('サイト内の通知', () => {
+  const notes = (t: Awaited<ReturnType<typeof setup>>) => t.raw.prepare('SELECT user_id u,kind,title,read_at r FROM notifications ORDER BY user_id,id').all() as any[];
+  it('送信アカウントがなくても、お知らせと予約の順番が届く', async () => {
+    const t = await setup(false);
+    await t.call('/admin/news', 's', [['tag', '開室'], ['body', '年末は休みです']]);
+    expect(notes(t).map((n) => n.u)).toEqual(['adm', 'mem', 'oth']);
+    t.raw.exec("INSERT INTO reservations(id,manifestation_id,user_id) VALUES('r','m1','oth')");
+    await t.call('/admin/books/m1/items', 's', [['control', '5']]);
+    await runMailJobs(t.env, 10);
+    expect(notes(t).filter((n) => n.kind === 'reservation_ready').map((n) => n.u)).toEqual(['oth']);
+    expect(sent).toHaveLength(0);
+  });
+  it('ベルに未読数が出て、開くと既読になる(他人の通知は見えない)', async () => {
+    const t = await setup(false);
+    await t.call('/admin/mail/send', 's', [['audience', 'selected'], ['u', 'mem'], ['subject', '花子さんへ'], ['body', '{{name}}さん <b>']]);
+    expect(await (await t.call('/', 'u')).text()).toContain('通知(未読1件)');
+    const page = await (await t.call('/notices', 'u')).text();
+    expect(page).toContain('花子さん &lt;b&gt;');
+    expect(await (await t.call('/', 'u')).text()).not.toContain('未読');
+    expect(await (await t.call('/notices')).text()).not.toContain('花子さんへ');
+    expect((await t.call('/notices', 'none')).status).toBe(302);
+  });
+  it('お知らせを削除すると通知も消える', async () => {
+    const t = await setup(false);
+    await t.call('/admin/news', 's', [['tag', 'お知らせ'], ['body', '誤り']]);
+    const id = (t.raw.prepare('SELECT id FROM announcements').get() as any).id;
+    await t.call(`/admin/news/${id}/delete`, 's', []);
+    expect(notes(t)).toHaveLength(0);
+  });
+  it('返却期限の通知は1回だけ', async () => {
+    const t = await setup(false);
+    t.raw.exec("INSERT INTO loans(id,item_id,user_id,due_date) VALUES('l','a','mem','2027-01-28')");
+    await sendDueNotices(t.env, '2027-01-25'); await sendDueNotices(t.env, '2027-01-26');
+    expect(notes(t).map((n) => n.kind)).toEqual(['due_reminder']);
+  });
+});
+
 describe('予約の順番', () => {
   it('冊子を追加して順番が回ると1回だけ知らせる', async () => {
     const t = await setup();
@@ -122,7 +159,7 @@ describe('返却期限', () => {
     }
     expect(days).toEqual(['2027-01-25', '2027-01-29', '2027-02-05', '2027-02-12']);
   });
-  it('送信アカウントがなければ何も積まない', async () => {
+  it('送信アカウントがなければメールは積まない', async () => {
     const t = await setup(false);
     t.raw.exec("INSERT INTO loans(id,item_id,user_id,due_date) VALUES('l','a','mem','2027-01-28')");
     await run(t, '2027-01-29');

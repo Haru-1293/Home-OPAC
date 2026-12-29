@@ -44,11 +44,12 @@ export async function createSession(db: D1Database, userId: string, ua: string |
 }
 export async function loadSession(db: D1Database, sid: string): Promise<{ user: SessionUser; csrf: string; hash: string } | null> {
   const hash = await sha256Hex(sid);
-  const r = await db.prepare(`SELECT s.csrf_token, u.id, u.display_name, u.email, u.role, u.card_id, u.status
+  const r = await db.prepare(`SELECT s.csrf_token, u.id, u.display_name, u.email, u.role, u.card_id, u.status,
+    (SELECT COUNT(*) FROM notifications n WHERE n.user_id=u.id AND n.read_at IS NULL) unread
     FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at>datetime('now')`).bind(hash)
-    .first<{ csrf_token: string; id: string; display_name: string; email: string | null; role: 'member' | 'admin'; card_id: string; status: string }>();
+    .first<{ csrf_token: string; id: string; display_name: string; email: string | null; role: 'member' | 'admin'; card_id: string; status: string; unread: number }>();
   if (!r || r.status !== 'active') return null;
-  return { hash, csrf: r.csrf_token, user: { id: r.id, displayName: r.display_name, email: r.email, role: r.role, cardId: r.card_id } };
+  return { hash, csrf: r.csrf_token, user: { id: r.id, displayName: r.display_name, email: r.email, role: r.role, cardId: r.card_id, unread: r.unread } };
 }
 export async function destroySession(db: D1Database, hash: string): Promise<void> {
   await db.prepare('DELETE FROM sessions WHERE id_hash=?').bind(hash).run();

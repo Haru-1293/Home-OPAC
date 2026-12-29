@@ -22,6 +22,8 @@ export interface Bindings {
 }
 export interface SessionUser {
   id: string; displayName: string; email: string | null; role: Role; cardId: string;
+  /** 未読の通知の数 */
+  unread?: number;
 }
 export interface Variables {
   user: SessionUser | null;

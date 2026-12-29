@@ -1,7 +1,8 @@
 /** 購入リクエスト: 受付、入荷の自動判定、メール通知 */
 import type { Bindings } from '../env';
 import { uuid } from './crypto';
-import { hasMailAccount, queueMails, flushMailQueue } from './mailQueue';
+import { hasMailAccount, queueMails, queueStmt, flushMailQueue } from './mailQueue';
+import { noticeStmt, noticeUsers } from './notices';
 import { lookupIsbn } from './books';
 import { normalizeIsbn } from './isbn';
 import { parseMagazineJan } from './magazine';
@@ -42,12 +43,14 @@ export async function createRequest(env: Bindings, userId: string, f: NewRequest
 }
 
 export async function notifyNewRequest(env: Bindings, id: string): Promise<void> {
-  if (!(await hasMailAccount(env.DB))) return;
   const r = await env.DB.prepare('SELECT r.title,r.authors,r.isbn13,r.jan,r.memo,u.display_name FROM purchase_requests r JOIN users u ON u.id=r.user_id WHERE r.id=?').bind(id).first<any>();
   if (!r) return;
-  const admins = (await env.DB.prepare("SELECT email FROM users WHERE role='admin' AND status='active' AND email IS NOT NULL AND email<>'' LIMIT 10").all<{ email: string }>()).results;
-  const text = `${r.display_name} さんから購入リクエストがありました。\n\n書名: ${r.title}\n著者: ${r.authors}\nISBN/JAN: ${r.isbn13 ?? r.jan ?? '-'}\nひとこと: ${r.memo}\n\n管理画面の「購入リクエスト」で確認してください。\n`;
-  await queueMails(env.DB, admins.map((a) => ({ to: a.email, subject: `【購入リクエスト】${r.title}`, text })), 'purchase_request');
+  const admins = (await env.DB.prepare("SELECT id,email FROM users WHERE role='admin' AND status='active' LIMIT 10").all<{ id: string; email: string | null }>()).results;
+  const title = `【購入リクエスト】${r.title}`;
+  const text = `${r.display_name} さんから購入リクエストがありました。\n\n書名: ${r.title}\n著者: ${r.authors}\nISBN/JAN: ${r.isbn13 ?? r.jan ?? '-'}\nひとこと: ${r.memo}\n\n管理画面の「購入リクエスト」で確認してください。`;
+  await noticeUsers(env.DB, admins.map((a) => a.id), { kind: 'purchase_request', title, body: text, link: '/admin/requests' });
+  if (!(await hasMailAccount(env.DB))) return;
+  await queueMails(env.DB, admins.filter((a) => a.email).map((a) => ({ to: a.email!, subject: title, text: text + '\n' })), 'purchase_request');
   await flushMailQueue(env, 5);
 }
 
@@ -58,10 +61,16 @@ export async function markArrived(db: D1Database): Promise<string[]> {
   return r.results.map((x) => x.id);
 }
 
-/** 入荷のお知らせを送信待ちにする(送信は呼び出し側かCron) */
+/** 入荷を知らせる(サイト内の通知と、メールの送信待ち。送信は呼び出し側かCron) */
 export async function notifyArrived(env: Bindings, ids: string[]): Promise<void> {
-  if (!ids.length || !(await hasMailAccount(env.DB))) return;
-  const rows = (await env.DB.prepare("SELECT r.title,u.email,u.display_name FROM purchase_requests r JOIN users u ON u.id=r.user_id WHERE r.id IN (SELECT value FROM json_each(?)) AND u.status='active' AND u.email IS NOT NULL AND u.email<>''")
-    .bind(JSON.stringify(ids)).all<{ title: string; email: string; display_name: string }>()).results;
-  await queueMails(env.DB, rows.map((r) => ({ to: r.email, subject: `【リクエストの本が入りました】${r.title}`, text: `${r.display_name} 様\n\nリクエストいただいた「${r.title}」が蔵書に入りました。\n` })), 'request_arrived');
+  if (!ids.length) return;
+  const mail = await hasMailAccount(env.DB);
+  const rows = (await env.DB.prepare("SELECT r.title,u.id uid,u.email,u.display_name FROM purchase_requests r JOIN users u ON u.id=r.user_id WHERE r.id IN (SELECT value FROM json_each(?)) AND u.status='active'")
+    .bind(JSON.stringify(ids)).all<{ title: string; uid: string; email: string | null; display_name: string }>()).results;
+  if (!rows.length) return;
+  await env.DB.batch(rows.flatMap((r) => {
+    const title = `【リクエストの本が入りました】${r.title}`, text = `リクエストいただいた「${r.title}」が蔵書に入りました。`;
+    return [noticeStmt(env.DB, r.uid, { kind: 'request_arrived', title, body: text, link: '/my-library#requests' }),
+      ...(mail && r.email ? [queueStmt(env.DB, { to: r.email, subject: title, text: `${r.display_name} 様\n\n${text}\n` }, 'request_arrived')] : [])];
+  }));
 }

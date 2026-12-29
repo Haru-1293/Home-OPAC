@@ -51,6 +51,7 @@ export function Layout(p: LayoutProps) {
               </ul>
               <div class="account">
                 {u ? (<>
+                  <a class="bell" href="/notices" aria-label={u.unread ? `通知(未読${u.unread}件)` : '通知'}><Icon n="bell" />{u.unread ? <b>{u.unread > 99 ? '99+' : u.unread}</b> : null}</a>
                   <span class="navbar-text d-none d-sm-inline">{u.displayName || 'アカウント'}</span>
                   <form method="post" action="/logout" class="m-0"><Csrf token={p.csrf} /><button class="btn btn-outline-light btn-sm" type="submit">ログアウト</button></form>
                 </>) : (<a class="btn btn-outline-light btn-sm" href="/login">ログイン</a>)}

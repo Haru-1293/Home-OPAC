@@ -16,6 +16,7 @@ import { normalizeIsbn } from '../lib/isbn';
 import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
 import { hasMailAccount, queueToAllUsers } from '../lib/mailQueue';
+import { noticeAll } from '../lib/notices';
 import { upsertManifestation, allocateControlNumbers } from '../lib/catalog';
 import { activeShelves, setLocation } from '../lib/location';
 import { BulkMove, PickList, loadCopies } from '../views/bulkMove';
@@ -67,13 +68,14 @@ admin.post('/admin/news', async (c) => {
   const id = uuid();
   await c.env.DB.prepare('INSERT INTO announcements(id,tag,body) VALUES(?,?,?)').bind(id, tag, body).run();
   await audit(c.env.DB, u, 'news_add', id);
+  await noticeAll(c.env.DB, { kind: 'announcement', title: tag!, body, ref: id });
   if (!f.mail || !(await hasMailAccount(c.env.DB))) return go(c, '/admin/news', '投稿しました');
   const n = await queueToAllUsers(c.env.DB, `【${c.env.APP_NAME}】${tag}: ${body.length > 30 ? body.slice(0, 30) + '…' : body}`, `${body}\n\n— ${c.env.APP_NAME}\n`, 'announcement');
   return go(c, '/admin/news', `投稿しました。${n}人へのメールを順に送ります`);
 });
 admin.post('/admin/news/:id/delete', async (c) => {
   const id = c.req.param('id');
-  await c.env.DB.prepare('DELETE FROM announcements WHERE id=?').bind(id).run();
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM announcements WHERE id=?').bind(id), c.env.DB.prepare('DELETE FROM notifications WHERE ref=?').bind(id)]);
   await audit(c.env.DB, c.get('user')!, 'news_delete', id); return go(c, '/admin/news', '削除しました');
 });
 

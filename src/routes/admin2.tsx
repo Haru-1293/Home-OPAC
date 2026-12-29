@@ -13,6 +13,7 @@ import { ADMIN_INVITE_TTL_MS, baseUrl, newCardId } from '../lib/auth';
 import { qrSvg } from '../lib/qr';
 import { sealSecret, sendLogged, retryMail, renderTemplate, type Attachment } from '../lib/mail';
 import { hasMailAccount, queueMails, flushMailQueue, groupMails, sendNow } from '../lib/mailQueue';
+import { noticeStmt } from '../lib/notices';
 
 export const admin2 = new Hono<AppEnv>();
 admin2.use('/admin/*', requireAdmin);
@@ -176,7 +177,7 @@ admin2.get('/admin/users', async (c) => {
             {u.id !== me.id && u.status === 'active' && <form method="post" action={`/admin/users/${u.id}/status/suspended`} data-confirm="この利用者を停止します(セッションも終了します)。よろしいですか?"><Csrf token={csrf} /><button class="danger small" type="submit">停止</button></form>}
             {u.id !== me.id && u.status === 'suspended' && <form method="post" action={`/admin/users/${u.id}/status/active`}><Csrf token={csrf} /><button class="secondary small" type="submit">再開</button></form>}
             {u.id !== me.id && u.role === 'admin' && <form method="post" action={`/admin/users/${u.id}/demote`} data-confirm="管理者権限を外します。よろしいですか?"><Csrf token={csrf} /><button class="secondary small" type="submit">管理者を解除</button></form>}
-            {u.email && u.status === 'active' && <a class="secondary small" href={`/admin/mail?u=${u.id}#send`}>メール</a>}
+            {u.status === 'active' && <a class="secondary small" href={`/admin/mail?u=${u.id}#send`}>メール</a>}
             <form method="post" action={`/admin/users/${u.id}/reissue-card`} data-confirm="貸出カードを再発行します。古いカードは使えなくなります。"><Csrf token={csrf} /><button class="secondary small" type="submit">カード再発行</button></form></td></tr>)}</tbody></table></div>
       <p class="notice">管理者権限の付与は「招待」ページの管理者招待からのみ行えます(利用者の招待コードでは付与されません)。</p></Page>), ['/app.js']);
 });
@@ -257,7 +258,7 @@ admin2.get('/admin/mail', async (c) => {
   const waiting = (await db.prepare("SELECT COUNT(*) n FROM mail_log WHERE status='queued'").first<{ n: number }>())?.n ?? 0;
   return AL(c, 'メール配信', (
     <Page><h1 class="pt">メール配信</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
-      {accs.length === 0 && <div class="flash err" role="alert">送信アカウントがないため、メールは送られません。下のフォームから追加してください。</div>}
+      {accs.length === 0 && <div class="flash err" role="alert">送信アカウントがないため、メールは送られません(サイトの通知は届きます)。下のフォームから追加してください。</div>}
       <p class="notice">自動で送るメール: 予約の順番が回ってきたとき、返却期限の3日前、期限超過(週1回)、購入リクエストの受付(管理者へ)と入荷。お知らせは<a href="/admin/news">お知らせの投稿</a>で配信できます。</p>
       <h2 class="section-title">送信アカウント</h2>
       <div class="tablewrap"><table class="t"><tbody>{accs.length === 0 && <tr><td class="muted">未設定です。下のフォームから追加してください。</td></tr>}
@@ -277,9 +278,9 @@ admin2.get('/admin/mail', async (c) => {
       <h2 class="section-title" id="send">送信</h2>
       <div class="box sans"><form method="post" action="/admin/mail/send" enctype="multipart/form-data" class="stack" style="max-width:none"><Csrf token={csrf} />
         <label class="f">宛先<select name="audience" id="audience"><option value="selected">選んだ利用者</option><option value="all">有効な全利用者</option><option value="overdue">期限超過の利用者</option><option value="custom">アドレスを直接入力</option></select></label>
-        <fieldset class="userpick" id="userPick"><legend>利用者を選ぶ(<span id="pickCount">{users.some((x) => x.id === picked && x.email) ? 1 : 0}</span>人選択中)</legend>
+        <fieldset class="userpick" id="userPick"><legend>利用者を選ぶ(<span id="pickCount">{users.some((x) => x.id === picked) ? 1 : 0}</span>人選択中)</legend>
           <input type="search" id="pickSearch" placeholder="名前・メールで検索" aria-label="利用者を検索" autocomplete="off" />
-          <ul>{users.map((x) => <li data-q={`${x.display_name} ${x.email ?? ''}`.toLowerCase()}><label><input type="checkbox" name="u" value={x.id} disabled={!x.email} checked={x.id === picked && !!x.email} /><span>{x.display_name || '(名前なし)'}<small>{x.email || 'メール未登録'}</small></span></label></li>)}</ul></fieldset>
+          <ul>{users.map((x) => <li data-q={`${x.display_name} ${x.email ?? ''}`.toLowerCase()}><label><input type="checkbox" name="u" value={x.id} checked={x.id === picked} /><span>{x.display_name || '(名前なし)'}<small>{x.email || 'メール未登録(サイトの通知のみ)'}</small></span></label></li>)}</ul></fieldset>
         <label class="f">宛先アドレス(カンマ/改行区切り)<textarea name="to" rows={2}></textarea></label>
         <label class="f">テンプレート<select name="tpl"><option value="">使用しない</option>{tpls.map((t) => <option value={t.id}>{t.name}</option>)}</select></label>
         <label class="f">件名<input type="text" name="subject" maxlength={200} /></label><label class="f">本文(<code>{'{{name}}'}</code> で利用者名を差し込み。HTMLメールで届きます)<textarea name="body" rows={6}></textarea></label>
@@ -347,29 +348,41 @@ admin2.post('/admin/mail/send', async (c) => {
   const f = await c.req.parseBody({ all: true }), db = c.env.DB; let subject = String(f.subject ?? '').trim(), body = String(f.body ?? ''), isHtml = !!f.html;
   if (f.tpl) { const t = await db.prepare('SELECT * FROM mail_templates WHERE id=?').bind(String(f.tpl)).first<any>(); if (t) { subject = subject || t.subject; body = body || t.body; isHtml = isHtml || !!t.is_html; } }
   if (!subject || !body) return go(c, '/admin/mail', undefined, '件名と本文を入力してください');
-  const aud = String(f.audience); let targets: { email: string; name: string }[] = [];
-  if (aud === 'all') targets = (await db.prepare("SELECT email,display_name name FROM users WHERE status='active' AND email IS NOT NULL").all<any>()).results;
-  else if (aud === 'overdue') targets = (await db.prepare("SELECT DISTINCT u.email,u.display_name name FROM loans l JOIN users u ON u.id=l.user_id WHERE l.returned_at IS NULL AND l.due_date<date('now','+9 hours') AND u.email IS NOT NULL").all<any>()).results;
+  const aud = String(f.audience); let targets: { id?: string; email: string | null; name: string }[] = [];
+  if (aud === 'all') targets = (await db.prepare("SELECT id,email,display_name name FROM users WHERE status='active'").all<any>()).results;
+  else if (aud === 'overdue') targets = (await db.prepare("SELECT DISTINCT u.id,u.email,u.display_name name FROM loans l JOIN users u ON u.id=l.user_id WHERE l.returned_at IS NULL AND l.due_date<date('now','+9 hours') AND u.status='active'").all<any>()).results;
   else if (aud === 'selected') {
     const ids = [f.u ?? []].flat().map(String);
-    targets = (await db.prepare("SELECT email,display_name name FROM users WHERE id IN (SELECT value FROM json_each(?)) AND status='active' AND email IS NOT NULL AND email<>''").bind(JSON.stringify(ids)).all<any>()).results;
+    targets = (await db.prepare("SELECT id,email,display_name name FROM users WHERE id IN (SELECT value FROM json_each(?)) AND status='active'").bind(JSON.stringify(ids)).all<any>()).results;
   }
-  else targets = String(f.to ?? '').split(/[,\s;]+/).filter(Boolean).map((e) => ({ email: e, name: '' }));
-  const bad = targets.find((t) => !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(t.email)); if (bad) return go(c, '/admin/mail', undefined, `宛先が不正です: ${bad.email}`);
+  else {
+    targets = String(f.to ?? '').split(/[,\s;]+/).filter(Boolean).map((e) => ({ email: e, name: '' }));
+    const bad = targets.find((t) => !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(t.email!)); if (bad) return go(c, '/admin/mail', undefined, `宛先が不正です: ${bad.email}`);
+  }
   if (!targets.length) return go(c, '/admin/mail', undefined, '宛先がありません'); if (targets.length > 200) return go(c, '/admin/mail', undefined, '一度に送信できるのは200件までです');
   let att: Attachment[] | undefined; const file = f.file;
   if (file instanceof File && file.size) { if (file.size > 2_000_000) return go(c, '/admin/mail', undefined, '添付ファイルは2MBまでです'); att = [{ filename: file.name, contentType: file.type || 'application/octet-stream', data: new Uint8Array(await file.arrayBuffer()) }]; }
   const account = String(f.account || '') || null;
-  const mails = targets.map((t) => {
-    const vars = { name: t.name || 'ご利用者' }; const txt = renderTemplate(body, vars);
-    return { to: t.email, subject: renderTemplate(subject, vars), ...(isHtml ? { html: renderTemplate(body, { name: esc(vars.name) }), text: txt.replace(/<[^>]+>/g, '') } : { text: txt }) };
-  });
+  const render = (name: string) => {
+    const vars = { name: name || 'ご利用者' }; const txt = renderTemplate(body, vars);
+    return { subject: renderTemplate(subject, vars), ...(isHtml ? { html: renderTemplate(body, { name: esc(vars.name) }), text: txt.replace(/<[^>]+>/g, '') } : { text: txt }) };
+  };
+  // 利用者にはサイト内の通知にも残す(直接入力したアドレスは、同じアドレスの利用者がいれば)
+  const members = aud === 'custom'
+    ? (await db.prepare("SELECT id,email,display_name name FROM users WHERE status='active' AND lower(email) IN (SELECT lower(value) FROM json_each(?))").bind(JSON.stringify(targets.map((t) => t.email))).all<{ id: string; name: string }>()).results
+    : targets as { id: string; name: string }[];
+  const mails = targets.filter((t) => t.email).map((t) => ({ to: t.email!, ...render(t.name) }));
   // 内容が同じ宛先は1通(Bcc)にまとめる。本文に {{name}} があると1人ずつになる
   const groups = groupMails(mails);
+  if (groups.length > DIRECT_MAX && att) return go(c, '/admin/mail', undefined, `本文が人ごとに違うメールに添付を付けられるのは${DIRECT_MAX}人までです`);
+  if (groups.length > DIRECT_MAX && body.length > 20000) return go(c, '/admin/mail', undefined, '本文は2万文字までです');
+  if (members.length) await db.batch(members.map((t) => { const m = render(t.name); return noticeStmt(db, t.id, { kind: 'manual', title: m.subject, body: m.text + (file instanceof File && file.size ? '\n\n(添付ファイルはメールをご覧ください)' : '') }); }));
+  const noted = members.length ? `サイトの通知は${members.length}人に届けました` : '';
+  if (!mails.length || !(await hasMailAccount(db))) {
+    await audit(db, c.get('user'), 'mail_send', undefined, { notified: members.length });
+    return noted ? go(c, '/admin/mail', `${noted}(${mails.length ? '送信アカウントがないため' : 'メールアドレスがないため'}、メールは送っていません)`) : go(c, '/admin/mail', undefined, '送信アカウントが設定されていません');
+  }
   if (groups.length > DIRECT_MAX) {
-    if (att) return go(c, '/admin/mail', undefined, `本文が人ごとに違うメールに添付を付けられるのは${DIRECT_MAX}人までです`);
-    if (body.length > 20000) return go(c, '/admin/mail', undefined, '本文は2万文字までです');
-    if (!(await hasMailAccount(db))) return go(c, '/admin/mail', undefined, '送信アカウントが設定されていません');
     await queueMails(db, mails, 'manual', account);
     await audit(db, c.get('user'), 'mail_send', undefined, { queued: mails.length });
     c.executionCtx.waitUntil(flushMailQueue(c.env, 5));
