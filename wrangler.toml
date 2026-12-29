@@ -29,7 +29,7 @@ APP_NAME = "私の図書室"
 # <<< BUILD VARS
 
 [triggers]
-crons = ["0 0 * * *"]   # UTC 0:00 = JST 9:00
+crons = ["*/5 * * * *"]   # 5分ごと(送信待ちメール)。UTC 0:00 = JST 9:00 の回は返却期限の通知も作る
 
 # 大量アクセス対策(src/lib/ratelimit.ts)。limit 回 / period 秒を、送信元IPごとに数える。
 # namespace_id は同じCloudflareアカウント内で他のWorkerと重ならない番号にする

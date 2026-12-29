@@ -15,6 +15,7 @@ import { fromNdl, lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup } from 
 import { normalizeIsbn } from '../lib/isbn';
 import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
+import { hasMailAccount, queueToAllUsers } from '../lib/mailQueue';
 import { upsertManifestation, allocateControlNumbers } from '../lib/catalog';
 import { activeShelves, setLocation } from '../lib/location';
 import { BulkMove, PickList, loadCopies } from '../views/bulkMove';
@@ -43,12 +44,15 @@ admin.get('/admin', async (c) => {
 const NEWS_TAGS = ['お知らせ', '開室', '利用', '新着'];
 admin.get('/admin/news', async (c) => {
   const rows = (await c.env.DB.prepare('SELECT id,tag,body,created_at FROM announcements ORDER BY created_at DESC, rowid DESC LIMIT 100').all<any>()).results, csrf = c.get('csrf');
+  const canMail = await hasMailAccount(c.env.DB);
   return AL(c, 'お知らせ', (
     <Page><h1 class="pt">お知らせ</h1><p><a href="/admin">← 管理機能</a></p>
       <div class="box"><h2>投稿する</h2><p class="muted">新しい順に3件がトップに表示されます。ログインしていない人にも見えるため、個人名などは書かないでください。</p>
         <form method="post" action="/admin/news" class="stack"><Csrf token={csrf} />
           <label class="f">種類<select name="tag">{NEWS_TAGS.map((t) => <option value={t}>{t}</option>)}</select></label>
           <label class="f">本文(200文字まで)<input type="text" name="body" required maxlength={200} /></label>
+          <label class="checkline"><input type="checkbox" name="mail" value="1" disabled={!canMail} />利用者全員にメールでも知らせる</label>
+          {!canMail && <p class="muted" style="margin:0;font-size:12px">メールで知らせるには<a href="/admin/mail">送信アカウント</a>の設定が必要です。</p>}
           <button class="primary" type="submit">投稿</button></form></div>
       <div class="tablewrap"><table class="t"><thead><tr><th>日付</th><th>種類</th><th>本文</th><th>操作</th></tr></thead><tbody>
         {rows.length === 0 && <tr><td colspan={4} class="muted">お知らせはありません。</td></tr>}
@@ -62,7 +66,10 @@ admin.post('/admin/news', async (c) => {
   if (!body) return go(c, '/admin/news', undefined, '本文を入力してください');
   const id = uuid();
   await c.env.DB.prepare('INSERT INTO announcements(id,tag,body) VALUES(?,?,?)').bind(id, tag, body).run();
-  await audit(c.env.DB, u, 'news_add', id); return go(c, '/admin/news', '投稿しました');
+  await audit(c.env.DB, u, 'news_add', id);
+  if (!f.mail || !(await hasMailAccount(c.env.DB))) return go(c, '/admin/news', '投稿しました');
+  const n = await queueToAllUsers(c.env.DB, `【${c.env.APP_NAME}】${tag}: ${body.length > 30 ? body.slice(0, 30) + '…' : body}`, `${body}\n\n— ${c.env.APP_NAME}\n`, 'announcement');
+  return go(c, '/admin/news', `投稿しました。${n}人へのメールを順に送ります`);
 });
 admin.post('/admin/news/:id/delete', async (c) => {
   const id = c.req.param('id');

@@ -12,7 +12,7 @@ import { generateCode, randomToken, sha256Hex, uuid, b64url, sha256B64url } from
 import { ADMIN_INVITE_TTL_MS, baseUrl, newCardId } from '../lib/auth';
 import { qrSvg } from '../lib/qr';
 import { sealSecret, sendLogged, retryMail, renderTemplate, type Attachment } from '../lib/mail';
-import { notifyReady } from '../lib/notify';
+import { hasMailAccount, queueMails, flushMailQueue } from '../lib/mailQueue';
 
 export const admin2 = new Hono<AppEnv>();
 admin2.use('/admin/*', requireAdmin);
@@ -53,7 +53,6 @@ admin2.post('/admin/api/circulation/commit', async (c) => {
     if (seen.has(n)) { results.push({ code: formatControl(n), ok: false, error: '重複しています' }); continue; } seen.add(n);
     // サーバー側で再検証しながら1件ずつ処理(一部失敗でも他は継続し、結果を返す)
     const r = b.mode === 'loan' ? await loanItem(db, n, userId!, me) : b.mode === 'return' ? await returnItem(db, n, me) : await renewItem(db, n, me);
-    if (r.ok && b.mode === 'return' && 'readyFor' in r && r.readyFor.length) c.executionCtx.waitUntil(notifyReady(c.env, r.readyFor, r.title));
     results.push({ code: formatControl(n), ...(r.ok ? { ok: true, title: r.title, due: (r as any).due ?? null, readyFor: (r as any).readyFor?.length ?? 0 } : { ok: false, error: r.error }) });
   }
   return c.json({ ok: true, results });
@@ -74,7 +73,6 @@ admin2.post('/admin/items/:n/return', async (c) => {
   if (it && it.status === 'on_loan' && it.loan_user_id !== u.id) return go(c, back, undefined, 'この資料は他の利用者が借りています');
   const r = await returnItem(c.env.DB, n, u);
   if (!r.ok) return go(c, back, undefined, r.error);
-  if (r.readyFor.length) c.executionCtx.waitUntil(notifyReady(c.env, r.readyFor, r.title));
   return go(c, back, `${formatControl(n)} を返却しました`);
 });
 // ================= 貸出中の一覧 =================
@@ -105,7 +103,6 @@ admin2.get('/admin/loans', async (c) => {
 admin2.post('/admin/loans/:n/return', async (c) => {
   const n = Number(c.req.param('n')), r = await returnItem(c.env.DB, n, c.get('user')!);
   if (!r.ok) return go(c, '/admin/loans', undefined, r.error);
-  if (r.readyFor.length) c.executionCtx.waitUntil(notifyReady(c.env, r.readyFor, r.title));
   return go(c, '/admin/loans', `${formatControl(n)} を返却にしました`);
 });
 
@@ -179,6 +176,7 @@ admin2.get('/admin/users', async (c) => {
             {u.id !== me.id && u.status === 'active' && <form method="post" action={`/admin/users/${u.id}/status/suspended`} data-confirm="この利用者を停止します(セッションも終了します)。よろしいですか?"><Csrf token={csrf} /><button class="danger small" type="submit">停止</button></form>}
             {u.id !== me.id && u.status === 'suspended' && <form method="post" action={`/admin/users/${u.id}/status/active`}><Csrf token={csrf} /><button class="secondary small" type="submit">再開</button></form>}
             {u.id !== me.id && u.role === 'admin' && <form method="post" action={`/admin/users/${u.id}/demote`} data-confirm="管理者権限を外します。よろしいですか?"><Csrf token={csrf} /><button class="secondary small" type="submit">管理者を解除</button></form>}
+            {u.email && u.status === 'active' && <a class="secondary small" href={`/admin/mail?u=${u.id}#send`}>メール</a>}
             <form method="post" action={`/admin/users/${u.id}/reissue-card`} data-confirm="貸出カードを再発行します。古いカードは使えなくなります。"><Csrf token={csrf} /><button class="secondary small" type="submit">カード再発行</button></form></td></tr>)}</tbody></table></div>
       <p class="notice">管理者権限の付与は「招待」ページの管理者招待からのみ行えます(利用者の招待コードでは付与されません)。</p></Page>), ['/app.js']);
 });
@@ -247,13 +245,20 @@ admin2.post('/admin/settings/placeholder', async (c) => {
 });
 
 // ================= メール配信 =================
+const MAIL_KINDS: Record<string, string> = { manual: '手動', announcement: 'お知らせ', due_reminder: '返却期限', reservation_ready: '予約の順番', purchase_request: '購入リクエスト', request_arrived: '入荷', test: 'テスト', admin_invite: '管理者招待' };
+const DIRECT_MAX = 10;
 admin2.get('/admin/mail', async (c) => {
   const db = c.env.DB, csrf = c.get('csrf');
   const accs = (await db.prepare('SELECT id,label,kind,from_address,is_default FROM mail_accounts ORDER BY created_at').all<any>()).results;
   const tpls = (await db.prepare('SELECT * FROM mail_templates ORDER BY name').all<any>()).results;
   const logs = (await db.prepare('SELECT * FROM mail_log ORDER BY id DESC LIMIT 30').all<any>()).results;
+  const users = (await db.prepare("SELECT id,display_name,email FROM users WHERE status='active' ORDER BY display_name").all<any>()).results;
+  const picked = c.req.query('u') ?? '';
+  const waiting = (await db.prepare("SELECT COUNT(*) n FROM mail_log WHERE status='queued'").first<{ n: number }>())?.n ?? 0;
   return AL(c, 'メール配信', (
     <Page><h1 class="pt">メール配信</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
+      {accs.length === 0 && <div class="flash err" role="alert">送信アカウントがないため、メールは送られません。下のフォームから追加してください。</div>}
+      <p class="notice">自動で送るメール: 予約の順番が回ってきたとき、返却期限の3日前、期限超過(週1回)、購入リクエストの受付(管理者へ)と入荷。お知らせは<a href="/admin/news">お知らせの投稿</a>で配信できます。</p>
       <h2 class="section-title">送信アカウント</h2>
       <div class="tablewrap"><table class="t"><tbody>{accs.length === 0 && <tr><td class="muted">未設定です。下のフォームから追加してください。</td></tr>}
         {accs.map((a) => <tr><td>{a.label}{a.is_default ? <span class="badge">既定</span> : null}</td><td>{({ gmail: 'Gmail(OAuth)', microsoft: 'Microsoft(OAuth)', smtp: 'SMTP' } as any)[a.kind]}</td><td>{a.from_address}</td>
@@ -269,22 +274,26 @@ admin2.get('/admin/mail', async (c) => {
         <label class="f">種類<select name="kind"><option value="gmail">Gmail</option><option value="microsoft">Microsoft</option></select></label><label class="f">表示名<input type="text" name="label" required /></label><label class="f">送信元アドレス<input type="email" name="from" required /></label>
         <label class="f">OAuthクライアントID<input type="text" name="client_id" required autocomplete="off" /></label><label class="f">クライアントシークレット<input type="password" name="client_secret" required autocomplete="new-password" /></label><label class="f">Microsoftテナント(任意)<input type="text" name="tenant" placeholder="common" /></label><div><button class="primary" type="submit">認可して追加</button></div></form>
         <p class="muted" style="font-size:12px">ログイン用OIDCとは別のOAuthクライアントを使います。リダイレクトURIに <code>{baseUrl(c.env, c.req.url)}/admin/mail/oauth/callback</code> を登録してください。</p></div>
-      <h2 class="section-title">送信</h2>
+      <h2 class="section-title" id="send">送信</h2>
       <div class="box sans"><form method="post" action="/admin/mail/send" enctype="multipart/form-data" class="stack" style="max-width:none"><Csrf token={csrf} />
-        <label class="f">宛先<select name="audience"><option value="custom">下の宛先欄のアドレス</option><option value="all">有効な全利用者</option><option value="overdue">期限超過の利用者</option></select></label>
+        <label class="f">宛先<select name="audience" id="audience"><option value="selected">選んだ利用者</option><option value="all">有効な全利用者</option><option value="overdue">期限超過の利用者</option><option value="custom">アドレスを直接入力</option></select></label>
+        <fieldset class="userpick" id="userPick"><legend>利用者を選ぶ(<span id="pickCount">{users.some((x) => x.id === picked && x.email) ? 1 : 0}</span>人選択中)</legend>
+          <input type="search" id="pickSearch" placeholder="名前・メールで検索" aria-label="利用者を検索" autocomplete="off" />
+          <ul>{users.map((x) => <li data-q={`${x.display_name} ${x.email ?? ''}`.toLowerCase()}><label><input type="checkbox" name="u" value={x.id} disabled={!x.email} checked={x.id === picked && !!x.email} /><span>{x.display_name || '(名前なし)'}<small>{x.email || 'メール未登録'}</small></span></label></li>)}</ul></fieldset>
         <label class="f">宛先アドレス(カンマ/改行区切り)<textarea name="to" rows={2}></textarea></label>
         <label class="f">テンプレート<select name="tpl"><option value="">使用しない</option>{tpls.map((t) => <option value={t.id}>{t.name}</option>)}</select></label>
         <label class="f">件名<input type="text" name="subject" maxlength={200} /></label><label class="f">本文(<code>{'{{name}}'}</code> で利用者名を差し込み)<textarea name="body" rows={6}></textarea></label>
         <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="html" value="1" style="width:auto" />HTMLとして送信</label>
         <label class="f">添付ファイル(2MBまで)<input type="file" name="file" /></label><label class="f">送信アカウント<select name="account"><option value="">既定</option>{accs.map((a) => <option value={a.id}>{a.label}</option>)}</select></label>
+        <p class="muted" style="font-size:12px;margin:0">11人以上への配信は送信待ちに入れて順に送ります(添付は10人まで)。{waiting > 0 && `現在の送信待ち: ${waiting}件`}</p>
         <div><button class="primary" type="submit">送信</button></div></form></div>
       <div class="box sans"><h2>テンプレート</h2><form method="post" action="/admin/mail/templates" class="stack" style="max-width:none"><Csrf token={csrf} /><label class="f">名前<input type="text" name="name" required /></label><label class="f">件名<input type="text" name="subject" required /></label><label class="f">本文<textarea name="body" rows={4} required></textarea></label>
         <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="html" value="1" style="width:auto" />HTML</label><div><button class="primary" type="submit">保存</button></div></form>
         {tpls.length > 0 && <ul class="list">{tpls.map((t) => <li><span>{t.name}<br /><span class="muted">{t.subject}</span></span><form method="post" action={`/admin/mail/templates/${t.id}/delete`}><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></li>)}</ul>}</div>
       <h2 class="section-title">送信履歴</h2>
-      <div class="tablewrap"><table class="t"><thead><tr><th>日時(UTC)</th><th>宛先</th><th>件名</th><th>種別</th><th>状態</th><th>回数</th><th></th></tr></thead><tbody>{logs.map((l) => <tr><td>{l.created_at}</td><td>{l.to_address}</td><td>{l.subject}</td><td>{l.kind}</td><td>{l.status === 'sent' ? <span class="badge">送信済み</span> : l.status === 'failed' ? <span class="badge bad" title={l.error ?? ''}>失敗</span> : <span class="badge gray">待機</span>}{l.error && <div class="muted" style="font-size:11px">{String(l.error).slice(0, 100)}</div>}</td><td>{l.attempts}</td>
+      <div class="tablewrap"><table class="t"><thead><tr><th>日時(UTC)</th><th>宛先</th><th>件名</th><th>種別</th><th>状態</th><th>回数</th><th></th></tr></thead><tbody>{logs.map((l) => <tr><td>{l.created_at}</td><td>{l.to_address}</td><td>{l.subject}</td><td>{MAIL_KINDS[l.kind] ?? l.kind}</td><td>{l.status === 'sent' ? <span class="badge">送信済み</span> : l.status === 'failed' ? <span class="badge bad" title={l.error ?? ''}>失敗</span> : <span class="badge gray">待機</span>}{l.error && <div class="muted" style="font-size:11px">{String(l.error).slice(0, 100)}</div>}</td><td>{l.attempts}</td>
         <td>{l.status === 'failed' && <form method="post" action={`/admin/mail/log/${l.id}/retry`}><Csrf token={csrf} /><button class="secondary small" type="submit">再試行</button></form>}</td></tr>)}</tbody></table></div>
-    </Page>), ['/app.js']);
+    </Page>), ['/app.js', '/mailpick.js']);
 });
 admin2.post('/admin/mail/accounts/smtp', async (c) => {
   const f = await c.req.parseBody(), s = (k: string) => String(f[k] ?? '').trim();
@@ -335,21 +344,38 @@ admin2.post('/admin/mail/templates/:id/delete', async (c) => { await c.env.DB.pr
 admin2.post('/admin/mail/log/:id/retry', async (c) => { const r = await retryMail(c.env, Number(c.req.param('id'))); return r.ok ? go(c, '/admin/mail', '再送しました') : go(c, '/admin/mail', undefined, '再送失敗: ' + r.error); });
 const esc = (s: string) => s.replace(/[&<>"]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[x]!));
 admin2.post('/admin/mail/send', async (c) => {
-  const f = await c.req.parseBody(), db = c.env.DB; let subject = String(f.subject ?? '').trim(), body = String(f.body ?? ''), isHtml = !!f.html;
+  const f = await c.req.parseBody({ all: true }), db = c.env.DB; let subject = String(f.subject ?? '').trim(), body = String(f.body ?? ''), isHtml = !!f.html;
   if (f.tpl) { const t = await db.prepare('SELECT * FROM mail_templates WHERE id=?').bind(String(f.tpl)).first<any>(); if (t) { subject = subject || t.subject; body = body || t.body; isHtml = isHtml || !!t.is_html; } }
   if (!subject || !body) return go(c, '/admin/mail', undefined, '件名と本文を入力してください');
   const aud = String(f.audience); let targets: { email: string; name: string }[] = [];
   if (aud === 'all') targets = (await db.prepare("SELECT email,display_name name FROM users WHERE status='active' AND email IS NOT NULL").all<any>()).results;
   else if (aud === 'overdue') targets = (await db.prepare("SELECT DISTINCT u.email,u.display_name name FROM loans l JOIN users u ON u.id=l.user_id WHERE l.returned_at IS NULL AND l.due_date<date('now','+9 hours') AND u.email IS NOT NULL").all<any>()).results;
+  else if (aud === 'selected') {
+    const ids = [f.u ?? []].flat().map(String);
+    targets = (await db.prepare("SELECT email,display_name name FROM users WHERE id IN (SELECT value FROM json_each(?)) AND status='active' AND email IS NOT NULL AND email<>''").bind(JSON.stringify(ids)).all<any>()).results;
+  }
   else targets = String(f.to ?? '').split(/[,\s;]+/).filter(Boolean).map((e) => ({ email: e, name: '' }));
   const bad = targets.find((t) => !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(t.email)); if (bad) return go(c, '/admin/mail', undefined, `宛先が不正です: ${bad.email}`);
   if (!targets.length) return go(c, '/admin/mail', undefined, '宛先がありません'); if (targets.length > 200) return go(c, '/admin/mail', undefined, '一度に送信できるのは200件までです');
   let att: Attachment[] | undefined; const file = f.file;
   if (file instanceof File && file.size) { if (file.size > 2_000_000) return go(c, '/admin/mail', undefined, '添付ファイルは2MBまでです'); att = [{ filename: file.name, contentType: file.type || 'application/octet-stream', data: new Uint8Array(await file.arrayBuffer()) }]; }
-  let ok = 0, ng = 0, firstErr = '';
-  for (const t of targets) {
+  const account = String(f.account || '') || null;
+  const mails = targets.map((t) => {
     const vars = { name: t.name || 'ご利用者' }; const txt = renderTemplate(body, vars);
-    const r = await sendLogged(c.env, String(f.account || '') || null, { to: [t.email], subject: renderTemplate(subject, vars), ...(isHtml ? { html: renderTemplate(body, { name: esc(vars.name) }), text: txt.replace(/<[^>]+>/g, '') } : { text: txt }), attachments: att }, 'manual');
+    return { to: t.email, subject: renderTemplate(subject, vars), ...(isHtml ? { html: renderTemplate(body, { name: esc(vars.name) }), text: txt.replace(/<[^>]+>/g, '') } : { text: txt }) };
+  });
+  if (mails.length > DIRECT_MAX) {
+    if (att) return go(c, '/admin/mail', undefined, `添付ファイルを付けられるのは${DIRECT_MAX}人までです`);
+    if (body.length > 20000) return go(c, '/admin/mail', undefined, '本文は2万文字までです');
+    if (!(await hasMailAccount(db))) return go(c, '/admin/mail', undefined, '送信アカウントが設定されていません');
+    await queueMails(db, mails, 'manual', account);
+    await audit(db, c.get('user'), 'mail_send', undefined, { queued: mails.length });
+    c.executionCtx.waitUntil(flushMailQueue(c.env, 5));
+    return go(c, '/admin/mail', `${mails.length}件を送信待ちにしました。順に送ります(状況は送信履歴で確認できます)`);
+  }
+  let ok = 0, ng = 0, firstErr = '';
+  for (const m of mails) {
+    const r = await sendLogged(c.env, account, { ...m, to: [m.to], attachments: att }, 'manual');
     if (r.ok) ok++; else { ng++; firstErr ||= r.error ?? ''; }
   }
   await audit(db, c.get('user'), 'mail_send', undefined, { ok, ng });

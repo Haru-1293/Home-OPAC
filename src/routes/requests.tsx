@@ -65,6 +65,6 @@ requests.post('/admin/requests/:id', requireAdmin, async (c) => {
   try { await db.prepare("UPDATE purchase_requests SET status=?, reply=?, updated_at=datetime('now') WHERE id=?").bind(status, String(f.reply ?? '').trim().slice(0, 200), id).run(); }
   catch { return flashRedirect(c, back, undefined, '同じ本の受付中のリクエストが別にあります'); }
   await audit(db, c.get('user'), 'request_update', id, { status });
-  if (status === 'arrived' && cur.status !== 'arrived') c.executionCtx.waitUntil(notifyArrived(c.env, [id]));
+  if (status === 'arrived' && cur.status !== 'arrived') { await notifyArrived(c.env, [id]); }
   return flashRedirect(c, back, `「${cur.title}」を「${REQUEST_STATUS[status]}」にしました`);
 });

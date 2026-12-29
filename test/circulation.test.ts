@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { makeDb } from './d1shim';
 import { loanItem, returnItem, renewItem, reserve, cancelReservation, findItemByControl } from '../src/lib/circulation';
 import { registerItem } from '../src/routes/admin';
 import { upsertManifestation, allocateControlNumbers } from '../src/lib/catalog';
 import { buildSearch, parseQuery } from '../src/lib/search';
 import type { SessionUser } from '../src/env';
+vi.mock('cloudflare:sockets', () => ({ connect: () => { throw new Error('no network'); } }));
 
 let db: D1Database, raw: any;
 const admin: SessionUser = { id: 'a1', displayName: 'admin', email: null, role: 'admin', cardId: 'UAAAAAAAAAAA' };
