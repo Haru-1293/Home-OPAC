@@ -12,7 +12,7 @@ import { generateCode, randomToken, sha256Hex, uuid, b64url, sha256B64url } from
 import { ADMIN_INVITE_TTL_MS, baseUrl, newCardId } from '../lib/auth';
 import { qrSvg } from '../lib/qr';
 import { sealSecret, sendLogged, retryMail, renderTemplate, type Attachment } from '../lib/mail';
-import { hasMailAccount, queueMails, flushMailQueue } from '../lib/mailQueue';
+import { hasMailAccount, queueMails, flushMailQueue, groupMails, sendNow } from '../lib/mailQueue';
 
 export const admin2 = new Hono<AppEnv>();
 admin2.use('/admin/*', requireAdmin);
@@ -282,10 +282,10 @@ admin2.get('/admin/mail', async (c) => {
           <ul>{users.map((x) => <li data-q={`${x.display_name} ${x.email ?? ''}`.toLowerCase()}><label><input type="checkbox" name="u" value={x.id} disabled={!x.email} checked={x.id === picked && !!x.email} /><span>{x.display_name || '(名前なし)'}<small>{x.email || 'メール未登録'}</small></span></label></li>)}</ul></fieldset>
         <label class="f">宛先アドレス(カンマ/改行区切り)<textarea name="to" rows={2}></textarea></label>
         <label class="f">テンプレート<select name="tpl"><option value="">使用しない</option>{tpls.map((t) => <option value={t.id}>{t.name}</option>)}</select></label>
-        <label class="f">件名<input type="text" name="subject" maxlength={200} /></label><label class="f">本文(<code>{'{{name}}'}</code> で利用者名を差し込み)<textarea name="body" rows={6}></textarea></label>
-        <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="html" value="1" style="width:auto" />HTMLとして送信</label>
+        <label class="f">件名<input type="text" name="subject" maxlength={200} /></label><label class="f">本文(<code>{'{{name}}'}</code> で利用者名を差し込み。HTMLメールで届きます)<textarea name="body" rows={6}></textarea></label>
+        <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="html" value="1" style="width:auto" />本文をHTMLで書いた(チェックなしでも整形してHTMLメールにします)</label>
         <label class="f">添付ファイル(2MBまで)<input type="file" name="file" /></label><label class="f">送信アカウント<select name="account"><option value="">既定</option>{accs.map((a) => <option value={a.id}>{a.label}</option>)}</select></label>
-        <p class="muted" style="font-size:12px;margin:0">11人以上への配信は送信待ちに入れて順に送ります(添付は10人まで)。{waiting > 0 && `現在の送信待ち: ${waiting}件`}</p>
+        <p class="muted" style="font-size:12px;margin:0">同じ内容はBccで1通にまとめて送ります(受信者同士のアドレスは見えません)。<code>{'{{name}}'}</code>を使うと1人ずつになり、11人以上は順に送ります。{waiting > 0 && `現在の送信待ち: ${waiting}件`}</p>
         <div><button class="primary" type="submit">送信</button></div></form></div>
       <div class="box sans"><h2>テンプレート</h2><form method="post" action="/admin/mail/templates" class="stack" style="max-width:none"><Csrf token={csrf} /><label class="f">名前<input type="text" name="name" required /></label><label class="f">件名<input type="text" name="subject" required /></label><label class="f">本文<textarea name="body" rows={4} required></textarea></label>
         <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="html" value="1" style="width:auto" />HTML</label><div><button class="primary" type="submit">保存</button></div></form>
@@ -364,8 +364,10 @@ admin2.post('/admin/mail/send', async (c) => {
     const vars = { name: t.name || 'ご利用者' }; const txt = renderTemplate(body, vars);
     return { to: t.email, subject: renderTemplate(subject, vars), ...(isHtml ? { html: renderTemplate(body, { name: esc(vars.name) }), text: txt.replace(/<[^>]+>/g, '') } : { text: txt }) };
   });
-  if (mails.length > DIRECT_MAX) {
-    if (att) return go(c, '/admin/mail', undefined, `添付ファイルを付けられるのは${DIRECT_MAX}人までです`);
+  // 内容が同じ宛先は1通(Bcc)にまとめる。本文に {{name}} があると1人ずつになる
+  const groups = groupMails(mails);
+  if (groups.length > DIRECT_MAX) {
+    if (att) return go(c, '/admin/mail', undefined, `本文が人ごとに違うメールに添付を付けられるのは${DIRECT_MAX}人までです`);
     if (body.length > 20000) return go(c, '/admin/mail', undefined, '本文は2万文字までです');
     if (!(await hasMailAccount(db))) return go(c, '/admin/mail', undefined, '送信アカウントが設定されていません');
     await queueMails(db, mails, 'manual', account);
@@ -373,11 +375,7 @@ admin2.post('/admin/mail/send', async (c) => {
     c.executionCtx.waitUntil(flushMailQueue(c.env, 5));
     return go(c, '/admin/mail', `${mails.length}件を送信待ちにしました。順に送ります(状況は送信履歴で確認できます)`);
   }
-  let ok = 0, ng = 0, firstErr = '';
-  for (const m of mails) {
-    const r = await sendLogged(c.env, account, { ...m, to: [m.to], attachments: att }, 'manual');
-    if (r.ok) ok++; else { ng++; firstErr ||= r.error ?? ''; }
-  }
+  const { ok, ng, error: firstErr } = await sendNow(c.env, account, groups, 'manual', att);
   await audit(db, c.get('user'), 'mail_send', undefined, { ok, ng });
   return ng ? go(c, '/admin/mail', undefined, `${ok}件送信、${ng}件失敗: ${firstErr}(送信履歴から再試行できます。添付は再試行に含まれません)`) : go(c, '/admin/mail', `${ok}件を送信しました`);
 });

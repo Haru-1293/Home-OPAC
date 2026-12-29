@@ -4,13 +4,13 @@ import worker from '../src/index';
 import { sha256Hex } from '../src/lib/crypto';
 
 const sent: { to: string; subject: string }[] = [];
+/** 実際に送った通数ごとの内容 */
+const wire: { to: string[]; bcc?: string[]; text?: string; html?: string }[] = [];
 vi.mock('../src/lib/mail', async (orig) => {
   const real = await orig<typeof import('../src/lib/mail')>();
-  return { ...real, sendLogged: async (env: any, _a: string | null, m: any, kind: string, id?: number) => {
-    sent.push({ to: m.to[0], subject: m.subject });
-    if (id) await env.DB.prepare("UPDATE mail_log SET status='sent' WHERE id=?").bind(id).run();
-    else await env.DB.prepare("INSERT INTO mail_log(to_address,subject,kind,status) VALUES(?,?,?,'sent')").bind(m.to[0], m.subject, kind).run();
-    return { ok: true };
+  return { ...real, deliver: async (_env: any, _s: string, m: any) => {
+    wire.push(m);
+    for (const to of m.bcc ?? m.to) sent.push({ to, subject: m.subject });
   } };
 });
 vi.mock('cloudflare:sockets', () => ({ connect: () => { throw new Error('no network'); } }));
@@ -18,7 +18,7 @@ import { sendDueNotices, runMailJobs } from '../src/lib/notify';
 
 const ORIGIN = 'https://lib.example';
 async function setup(account = true) {
-  sent.length = 0;
+  sent.length = 0; wire.length = 0;
   const { db, raw } = makeDb();
   const env: any = { DB: db, APP_NAME: 'テスト図書室', SECRET_KEY: 'test-secret-key-0123456789' };
   raw.exec(`INSERT INTO users(id,display_name,email,role,status,card_id) VALUES('adm','管理','adm@x.test','admin','active','UADM'),('mem','花子','hana@x.test','member','active','UMEM'),('oth','太郎',NULL,'member','active','UOTH'),('stop','停止','stop@x.test','member','suspended','USTP');
@@ -53,14 +53,43 @@ describe('お知らせと個別のメール', () => {
     await t.call('/admin/mail/send', 's', [['audience', 'selected'], ['u', 'mem'], ['u', 'oth'], ['u', 'stop'], ['subject', '件名'], ['body', '{{name}}さん']]);
     expect(sent).toEqual([{ to: 'hana@x.test', subject: '件名' }]);
   });
-  it('多人数は送信待ちにして分けて送る', async () => {
+  it('同じ内容はBccで1通にまとめる(To は送信元)', async () => {
     const t = await setup();
-    const to = Array.from({ length: 23 }, (_, i) => `p${i}@x.test`).join(',');
+    const to = Array.from({ length: 120 }, (_, i) => `p${i}@x.test`).join(',');
     await t.call('/admin/mail/send', 's', [['audience', 'custom'], ['to', to], ['subject', '件名'], ['body', '本文']]);
+    expect(wire.map((m) => m.bcc?.length)).toEqual([50, 50, 20]);
+    expect(wire.every((m) => m.to.join() === 'lib@x.test')).toBe(true);
+    expect(t.log().filter((x) => x.status === 'sent')).toHaveLength(120);
+  });
+  it('お知らせは1通にまとまる', async () => {
+    const t = await setup();
+    await t.call('/admin/news', 's', [['tag', 'お知らせ'], ['body', '休みます'], ['mail', '1']]);
+    expect(wire).toHaveLength(1);
+    expect(wire[0]!.bcc!.sort()).toEqual(['adm@x.test', 'hana@x.test']);
+  });
+  it('人ごとに違う内容が多いときは送信待ちにして分けて送る', async () => {
+    const t = await setup();
+    t.raw.exec(Array.from({ length: 23 }, (_, i) => `INSERT INTO users(id,display_name,email,card_id) VALUES('p${i}','人${i}','p${i}@x.test','UP${i}');`).join(''));
+    await t.call('/admin/mail/send', 's', [['audience', 'all'], ['subject', '件名'], ['body', '{{name}}様']]);
     expect(t.log().filter((x) => x.status === 'sent').length).toBeLessThanOrEqual(10);
     for (let i = 0; i < 3; i++) await runMailJobs(t.env, 10);
-    expect(t.log().filter((x) => x.status === 'sent')).toHaveLength(23);
+    expect(t.log().filter((x) => x.status === 'sent')).toHaveLength(25);
     expect(new Set(sent.map((x) => x.to)).size).toBe(sent.length);
+    expect(wire.every((m) => !m.bcc)).toBe(true);
+  });
+});
+
+describe('HTMLメール', () => {
+  it('テキストを安全にHTMLにして、SMTP以外だけ Bcc 行を書く', async () => {
+    const { textToHtml, buildMime } = await vi.importActual<typeof import('../src/lib/mail')>('../src/lib/mail');
+    const h = textToHtml('<b>x</b>\nhttps://a.test/?q=1&r=2\n\n次の段落', '件名', '図書室');
+    expect(h).toContain('&lt;b&gt;x&lt;/b&gt;<br>');
+    expect(h).toContain('<a href="https://a.test/?q=1&amp;r=2"');
+    expect(h.match(/<p /g)).toHaveLength(2);
+    const m = { from: 'lib@x.test', to: ['lib@x.test'], bcc: ['a@x.test', 'b@x.test'], subject: 's', text: 't', html: h };
+    expect(buildMime(m, 'z', true)).toContain('Bcc: a@x.test,\r\n b@x.test');
+    expect(buildMime(m, 'z')).not.toContain('a@x.test');
+    expect(buildMime(m, 'z')).toContain('multipart/alternative');
   });
 });
 

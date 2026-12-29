@@ -3,7 +3,7 @@ import type { Bindings } from '../env';
 import { decryptJson, encryptJson, b64url } from './crypto';
 
 export interface Attachment { filename: string; contentType: string; data: Uint8Array; }
-export interface OutMail { to: string[]; subject: string; text?: string; html?: string; attachments?: Attachment[]; from: string; fromName?: string; }
+export interface OutMail { bcc?: string[]; to: string[]; subject: string; text?: string; html?: string; attachments?: Attachment[]; from: string; fromName?: string; }
 
 // ---- 資格情報(暗号化保存) ----
 export type MailSecret =
@@ -23,9 +23,10 @@ export function encodeAddr(addr: string, name?: string): string {
   const a = noCrlf(addr);
   return name ? `"${encWord(noCrlf(name)).replace(/"/g, '')}" <${a}>` : a;
 }
-export function buildMime(m: OutMail, boundarySeed = crypto.randomUUID()): string {
+/** bccHeader: Gmail/Microsoft は MIME の Bcc 行を宛先として使い、受信者には見せない。SMTP は封筒(RCPT TO)で指定するので書かない */
+export function buildMime(m: OutMail, boundarySeed = crypto.randomUUID(), bccHeader = false): string {
   const bAlt = 'alt_' + boundarySeed, bMix = 'mix_' + boundarySeed;
-  const head = [`From: ${encodeAddr(m.from, m.fromName)}`, `To: ${m.to.map((t) => encodeAddr(t)).join(', ')}`, `Subject: ${encWord(noCrlf(m.subject))}`, `Date: ${new Date().toUTCString()}`, `Message-ID: <${boundarySeed}@${m.from.split('@')[1] ?? 'localhost'}>`, 'MIME-Version: 1.0'];
+  const head = [`From: ${encodeAddr(m.from, m.fromName)}`, `To: ${m.to.map((t) => encodeAddr(t)).join(', ')}`, ...(bccHeader && m.bcc?.length ? [`Bcc: ${m.bcc.map((t) => encodeAddr(t)).join(',\r\n ')}`] : []), `Subject: ${encWord(noCrlf(m.subject))}`, `Date: ${new Date().toUTCString()}`, `Message-ID: <${boundarySeed}@${m.from.split('@')[1] ?? 'localhost'}>`, 'MIME-Version: 1.0'];
   const textPart = (type: 'plain' | 'html', body: string) => `Content-Type: text/${type}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrap76(b64(new TextEncoder().encode(body)))}`;
   let body: string, ct: string;
   const hasAtt = !!m.attachments?.length;
@@ -89,6 +90,8 @@ export async function sendSmtp(s: Extract<MailSecret, { kind: 'smtp' }>, m: OutM
     const addr = (a: string) => a.replace(/[<>\r\n]/g, '');
     expect(await c.send(`MAIL FROM:<${addr(m.from)}>`), [250], 'MAIL FROM');
     for (const t of m.to) expect(await c.send(`RCPT TO:<${addr(t)}>`), [250, 251], 'RCPT TO');
+    // まとめて送るときは、1件が拒否されても残りには届ける
+    for (const t of m.bcc ?? []) { const x = await c.send(`RCPT TO:<${addr(t)}>`); if (![250, 251].includes(x.code)) console.warn('SMTP: 宛先が拒否されました', x.code); }
     expect(await c.send('DATA'), [354], 'DATA');
     // ドットスタッフィング
     const body = buildMime(m).replace(/^\./gm, '..');
@@ -108,18 +111,31 @@ async function refresh(s: Extract<MailSecret, { kind: 'gmail' | 'microsoft' }>):
 }
 export async function sendGmail(s: Extract<MailSecret, { kind: 'gmail' }>, m: OutMail): Promise<void> {
   const token = await refresh(s);
-  const raw = b64url(new TextEncoder().encode(buildMime(m)));
+  const raw = b64url(new TextEncoder().encode(buildMime(m, undefined, true)));
   const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ raw }) });
   if (!r.ok) throw new Error(`Gmail送信エラー(${r.status}): ${(await r.text()).slice(0, 200)}`);
 }
 export async function sendGraph(s: Extract<MailSecret, { kind: 'microsoft' }>, m: OutMail): Promise<void> {
   const token = await refresh(s);
   // MIME形式(base64)で送信。Graphは text/plain でMIMEを受け付ける
-  const r = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'text/plain' }, body: btoa(String.fromCharCode(...new TextEncoder().encode(buildMime(m)))) });
+  const r = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'text/plain' }, body: b64(new TextEncoder().encode(buildMime(m, undefined, true))) });
   if (r.status !== 202 && !r.ok) throw new Error(`Microsoft送信エラー(${r.status}): ${(await r.text()).slice(0, 200)}`);
 }
 
-export async function deliver(env: Bindings, secretEnc: string, m: OutMail): Promise<void> {
+const escHtml = (s: string) => s.replace(/[&<>"]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[x]!));
+/** 本文(テキスト)をHTMLメールの体裁にする。スタイルはメールソフトのためにすべて要素に直接書く */
+export function textToHtml(text: string, subject: string, appName: string): string {
+  const body = escHtml(text.trim()).replace(/https?:\/\/[A-Za-z0-9\-._~:\/?#\[\]@!$'()*+,;=%]+(?:&amp;[A-Za-z0-9\-._~:\/?#\[\]@!$'()*+,;=%]*)*/g, (u) => `<a href="${u}" style="color:#1f4e79">${u}</a>`)
+    .split(/\n{2,}/).map((p) => `<p style="margin:0 0 16px">${p.replace(/\n/g, '<br>')}</p>`).join('');
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(subject)}</title></head>`
+    + `<body style="margin:0;padding:0;background:#f4f6f8;color:#1d2329;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Noto Sans JP',Meiryo,sans-serif">`
+    + `<div style="max-width:560px;margin:0 auto;padding:16px"><div style="background:#1f4e79;color:#ffffff;padding:14px 20px;border-radius:8px 8px 0 0;font-size:16px;font-weight:bold">${escHtml(appName)}</div>`
+    + `<div style="background:#ffffff;border:1px solid #dde3e9;border-top:0;border-radius:0 0 8px 8px;padding:20px;font-size:15px;line-height:1.8;overflow-wrap:anywhere">${body}</div></div></body></html>`;
+}
+
+export async function deliver(env: Bindings, secretEnc: string, mail: OutMail): Promise<void> {
+  // すべてHTMLメール(テキスト版も添える)
+  const m = mail.html ? mail : { ...mail, html: textToHtml(mail.text ?? '', mail.subject, env.APP_NAME) };
   const s = await openSecret(env, secretEnc);
   if (s.kind === 'smtp') return sendSmtp(s, m);
   if (s.kind === 'gmail') return sendGmail(s, m);
