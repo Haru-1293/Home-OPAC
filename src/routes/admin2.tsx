@@ -376,7 +376,7 @@ admin2.post('/admin/mail/send', async (c) => {
   const groups = groupMails(mails);
   if (groups.length > DIRECT_MAX && att) return go(c, '/admin/mail', undefined, `本文が人ごとに違うメールに添付を付けられるのは${DIRECT_MAX}人までです`);
   if (groups.length > DIRECT_MAX && body.length > 20000) return go(c, '/admin/mail', undefined, '本文は2万文字までです');
-  if (members.length) await db.batch(members.map((t) => { const m = render(t.name); return noticeStmt(db, t.id, { kind: 'manual', title: m.subject, body: m.text + (file instanceof File && file.size ? '\n\n(添付ファイルはメールをご覧ください)' : '') }); }));
+  if (members.length) await db.batch(members.map((t) => { const m = render(t.name); return noticeStmt(db, t.id, { kind: aud === 'all' ? 'broadcast' : 'manual', title: m.subject, body: m.text + (file instanceof File && file.size ? '\n\n(添付ファイルはメールをご覧ください)' : '') }); }));
   const noted = members.length ? `サイトの通知は${members.length}人に届けました` : '';
   if (!mails.length || !(await hasMailAccount(db))) {
     await audit(db, c.get('user'), 'mail_send', undefined, { notified: members.length });

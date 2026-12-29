@@ -115,6 +115,22 @@ describe('サイト内の通知', () => {
     expect(await (await t.call('/notices')).text()).not.toContain('花子さんへ');
     expect((await t.call('/notices', 'none')).status).toBe(302);
   });
+  it('あなたへと図書館からを分けて、開いた方だけ既読にする', async () => {
+    const t = await setup(false);
+    await t.call('/admin/news', 's', [['tag', 'お知らせ'], ['body', '全員向けの告知']]);
+    await t.call('/admin/mail/send', 's', [['audience', 'selected'], ['u', 'mem'], ['subject', '花子さん宛'], ['body', '本文']]);
+    await t.call('/admin/mail/send', 's', [['audience', 'all'], ['subject', '一斉配信'], ['body', '本文']]);
+    const mine = await (await t.call('/notices', 'u')).text();
+    expect(mine).toContain('花子さん宛');
+    expect(mine).not.toContain('全員向けの告知');
+    expect(mine).not.toContain('一斉配信');
+    expect(mine).toContain('通知(未読2件)');
+    const lib = await (await t.call('/notices?t=library', 'u')).text();
+    expect(lib).toContain('全員向けの告知');
+    expect(lib).toContain('一斉配信');
+    expect(lib).not.toContain('花子さん宛');
+    expect(lib).not.toContain('通知(未読');
+  });
   it('お知らせを削除すると通知も消える', async () => {
     const t = await setup(false);
     await t.call('/admin/news', 's', [['tag', 'お知らせ'], ['body', '誤り']]);
