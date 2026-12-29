@@ -9,6 +9,7 @@
   const say = (t, ok) => { msg.textContent = t; msg.className = 'flash ' + (ok ? 'ok' : 'err'); msg.hidden = !t; };
   const cell = (text) => { const td = document.createElement('td'); td.textContent = text; return td; };
   function render() {
+    list.toggleAttribute('data-busy', sending);
     list.replaceChildren(...rows.map((r) => {
       const tr = document.createElement('tr'), name = cell(r.title), where = document.createElement('div'), act = document.createElement('td'), x = document.createElement('button');
       where.className = r.error ? 'err-text' : 'muted'; where.textContent = r.error || '現在: ' + r.where; name.append(where);

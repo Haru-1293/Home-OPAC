@@ -10,7 +10,7 @@
       busy = true;
       try {
         wrap.hidden = false; hint.textContent = 'カメラを起動しています…';
-        cam = await window.Scanner.startIsbnCamera(video, (code) => { stop(); location.href = '/catalog?f=isbn&q=' + encodeURIComponent(code); }, { onAmbiguous: () => { hint.textContent = '複数のバーコードが見えています。1つだけ映してください'; } });
+        cam = await window.Scanner.startIsbnCamera(video, (code) => { stop(); (window.go || ((u) => location.assign(u)))('/catalog?f=isbn&q=' + encodeURIComponent(code)); }, { onAmbiguous: () => { hint.textContent = '複数のバーコードが見えています。1つだけ映してください'; } });
         btn.textContent = 'カメラを停止'; hint.textContent = '裏表紙の上段(978・979で始まる)のバーコードを枠に入れてください';
       } catch (e) { stop(); hint.textContent = 'カメラを起動できませんでした。ブラウザのカメラ許可をご確認ください'; }
       busy = false;

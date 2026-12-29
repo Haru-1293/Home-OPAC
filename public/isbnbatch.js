@@ -32,6 +32,7 @@
   const fmt = (v) => v.startsWith('491') ? v : v.replace(/^(\d{3})(\d)(\d{2,5})(\d{2,6})(\d)$/, '$1-$2-$3-$4-$5');
   function render() {
     list.textContent = '';
+    list.toggleAttribute('data-busy', running);
     if (!rows.length) { const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 3; td.className = 'muted'; td.textContent = 'まだ読み取っていません'; tr.appendChild(td); list.appendChild(tr); }
     // 新しく読み取った本を上に表示する(登録は読み取った順なので、rows の並びは変えない)
     rows.slice().reverse().forEach((r) => {

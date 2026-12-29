@@ -46,9 +46,9 @@
   }
   async function confirmAll() {
     const targets = items.filter(ok); if (!targets.length) return;
-    confirmBtn.disabled = true;
+    confirmBtn.disabled = true; confirmBtn.setAttribute('data-busy', '');
     const r = await fetch('/admin/api/circulation/commit', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify({ mode, card, items: targets.map((t) => t.control) }) });
-    const j = await r.json(); result.replaceChildren();
+    const j = await r.json(); result.replaceChildren(); confirmBtn.removeAttribute('data-busy');
     if (!j.ok) { result.textContent = j.error; result.className = 'flash err'; confirmBtn.disabled = false; return; }
     result.className = '';
     j.results.forEach((x) => { const d = document.createElement('div'); d.className = 'flash ' + (x.ok ? 'ok' : 'err'); d.style.margin = '6px 0'; d.textContent = x.code + ' ' + (x.ok ? (x.title || '') + ' — ' + ML[mode] + 'しました' + (x.due ? '(返却期限 ' + x.due + ')' : '') + (x.readyFor ? ' ※予約者あり' : '') : x.error); result.append(d); });

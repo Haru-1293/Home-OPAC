@@ -4,7 +4,7 @@
   const msg = document.getElementById('ndcMsg'), ng = document.getElementById('ndcNg');
   const csrf = (document.querySelector('meta[name=csrf]') || {}).content || '';
   btn.addEventListener('click', async () => {
-    btn.disabled = true; ng.textContent = '';
+    btn.disabled = true; btn.setAttribute('data-busy', ''); ng.textContent = '';
     const total = Number(btn.dataset.total); let after = '', seen = 0, got = 0;
     try {
       do {
@@ -16,11 +16,11 @@
           if (r.ndc) got++; else { const li = document.createElement('li'); li.textContent = `${r.title}: ${r.reason}`; ng.appendChild(li); }
         }
         // 続けて通信に失敗するときは、相手に負担をかけないよう止める
-        if (j.results.length && j.results.every((r) => r.error)) { msg.textContent = `通信に失敗するため中断しました(${got}冊に追加)。時間をおいてお試しください。`; btn.disabled = false; return; }
+        if (j.results.length && j.results.every((r) => r.error)) { msg.textContent = `通信に失敗するため中断しました(${got}冊に追加)。時間をおいてお試しください。`; btn.disabled = false; btn.removeAttribute('data-busy'); return; }
         after = j.next;
       } while (after);
       msg.textContent = `${got}冊に分類番号を追加しました。${seen - got ? `${seen - got}冊は取得できませんでした(下の一覧)。` : ''}`;
     } catch (e) { msg.textContent = `通信に失敗しました(${got}冊に追加)。もう一度お試しください。`; }
-    btn.disabled = false;
+    btn.disabled = false; btn.removeAttribute('data-busy');
   });
 })();

@@ -80,6 +80,7 @@ export function Layout(p: LayoutProps) {
         </nav>
         {admin && <script src="/vendor/bootstrap.bundle.min.js" defer></script>}
         {(p.scripts || []).map((s) => <script src={s} defer></script>)}
+        <script src="/nav.js" defer></script>
       </body>
     </html>
   );

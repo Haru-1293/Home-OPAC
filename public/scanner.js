@@ -16,7 +16,11 @@
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); const v = input.value; input.value = ''; if (v.trim()) onText(v.trim()); input.focus(); }
     });
-    document.addEventListener('click', (e) => { const t = e.target; if (t && !/^(INPUT|SELECT|TEXTAREA|BUTTON|A|OPTION)$/.test(t.tagName)) input.focus(); });
+    const refocus = (e) => {
+      if (!input.isConnected) return document.removeEventListener('click', refocus);
+      const t = e.target; if (t && !/^(INPUT|SELECT|TEXTAREA|BUTTON|A|OPTION)$/.test(t.tagName)) input.focus();
+    };
+    document.addEventListener('click', refocus);
   }
   function loadJsQR() {
     return new Promise((res, rej) => {
@@ -24,17 +28,30 @@
       const s = document.createElement('script'); s.src = '/jsQR.js'; s.onload = () => res(window.jsQR); s.onerror = rej; document.head.appendChild(s);
     });
   }
+  // 起動中や読み取り中に画面が切り替わった場合は、カメラを放す
+  const gone = (stream) => { stream.getTracks().forEach((t) => t.stop()); return { stop() {} }; };
+  // 映像をつなぐ。起動の途中で画面が切り替わると play() は失敗するか終わらないことがあるので、切り替え時にも止める
+  const open = new Set();
+  document.addEventListener('page:load', () => open.forEach((o) => { if (!o.video.isConnected) { gone(o.stream); open.delete(o); } }));
+  async function attach(video, stream) {
+    if (!video.isConnected) return false;
+    open.add({ video, stream });
+    try { video.srcObject = stream; await video.play(); }
+    catch (e) { gone(stream); if (video.isConnected) throw e; }
+    return video.isConnected;
+  }
   const inside = (pts, r) => pts.every((p) => p.x >= r.x && p.x <= r.x + r.s && p.y >= r.y && p.y <= r.y + r.s);
   async function startCamera(video, onText, hooks) {
     hooks = hooks || {};
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-    video.srcObject = stream; await video.play();
+    if (!(await attach(video, stream))) return gone(stream);
     const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
     const detector = 'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
     const jsQR = detector ? null : await loadJsQR();
     let stopped = false, last = '', lastAt = 0, busy = false;
     async function tick() {
       if (stopped) return;
+      if (!video.isConnected) { stopped = true; gone(stream); return; } // 画面を切り替えたらカメラを止める
       if (!busy && video.videoWidth) {
         busy = true;
         try {
@@ -96,7 +113,7 @@
   async function startBarcodeCamera(video, onValue, hooks, opt) {
     hooks = hooks || {};
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-    video.srcObject = stream; await video.play();
+    if (!(await attach(video, stream))) return gone(stream);
     // 焦点が合うまで連続オートフォーカスを要求(対応端末のみ)
     try { const tr = stream.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {}; if (caps.focusMode && caps.focusMode.includes('continuous')) await tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) { /* 非対応 */ }
     let detector = null;
@@ -120,6 +137,7 @@
     let stopped = false, busy = false, last = '', lastAt = 0;
     async function tick() {
       if (stopped) return;
+      if (!video.isConnected) { stopped = true; gone(stream); return; }
       if (!busy && video.videoWidth) {
         busy = true;
         try {
