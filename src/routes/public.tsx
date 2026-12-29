@@ -128,6 +128,7 @@ pub.get('/books/:id', async (c) => {
         <img class="cover" src={`/cover/${m.id}`} alt={`${m.title}の書影`} />
         <div>
           <h1 class="pt" style="margin-top:0">{m.title}{m.subtitle ? <small class="muted"> — {m.subtitle}</small> : null}</h1>
+          {user?.role === 'admin' && <div class="hrow sans noprint">{m.isbn13 && <form method="post" action={`/admin/books/${m.id}/refetch`}><Csrf token={c.get('csrf')} /><button class="secondary small" type="submit">書誌情報を再取得</button></form>}<a class="secondary small" href={`/admin/books/${m.id}`}>書誌を編集</a></div>}
           <table class="t"><tbody>
             {row('著者', m.authors ? splitAuthors(m.authors).map((a, i) => <>{i > 0 && '、'}<a href={`/catalog?f=author&q=${encodeURIComponent(a.term)}`}>{a.label}</a></>) : null)}{row('出版社', m.publisher ? <a href={`/catalog?f=publisher&q=${encodeURIComponent(m.publisher)}`}>{m.publisher}</a> : null)}{row('出版日', m.pub_date)}{row('ISBN', m.isbn13)}{row('雑誌JAN', m.jan)}{row('シリーズ', m.series)}{row('分類(NDC)', m.ndc ? (ndcPath(m.ndc).length ? <NdcTrail code={m.ndc} /> : m.ndc) : null)}{row('件名', m.subjects)}{row('内容', clip(m.description, 400))}
           </tbody></table>

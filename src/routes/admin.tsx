@@ -11,7 +11,7 @@ import { PAGE_SIZE, Pager } from '../views/pager';
 import { formatControl, parseControl, controlDigits } from '../lib/control';
 import { code128Svg } from '../lib/code128';
 import { qrSvg } from '../lib/qr';
-import { fromNdl, lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup } from '../lib/books';
+import { fromNdl, lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup, isAllowedCoverUrl } from '../lib/books';
 import { normalizeIsbn } from '../lib/isbn';
 import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
@@ -447,7 +447,8 @@ admin.get('/admin/books/:id', async (c) => {
     <Page><p class="sans"><a href="/admin/catalog" style="text-decoration:underline">← 書誌・所蔵管理</a></p><h1 class="pt">{m.title}</h1>
       <div class="detail"><img class="cover" src={`/cover/${m.id}?v=${Date.now()}`} alt="" /><div class="sans">
         <p>{[m.authors, m.publisher, m.jan ? `雑誌JAN ${m.jan}` : m.isbn13 ? `ISBN ${m.isbn13}` : 'ISBNなし'].filter(Boolean).join(' / ')}<br /><span class="muted">取得元: {m.source}</span></p>
-        <form method="post" action={`/admin/books/${id}/cover-reset`}><Csrf token={csrf} /><button class="secondary small" type="submit">書影を再検索</button></form>
+        <div class="hrow">{m.isbn13 && <form method="post" action={`/admin/books/${id}/refetch`}><Csrf token={csrf} /><button class="secondary small" type="submit">書誌情報を再取得</button></form>}
+        <form method="post" action={`/admin/books/${id}/cover-reset`}><Csrf token={csrf} /><button class="secondary small" type="submit">書影を再検索</button></form></div>
         <h2 class="section-title">書誌を編集</h2>
         <form method="post" action={`/admin/books/${id}/update`} class="stack"><Csrf token={csrf} />
           <label class="f">書名<input type="text" name="title" value={m.title} required /></label><label class="f">著者<input type="text" name="authors" value={m.authors} /></label>
@@ -477,6 +478,46 @@ admin.post('/admin/books/:id/update', async (c) => {
 admin.post('/admin/books/:id/cover-reset', async (c) => {
   const id = c.req.param('id'); await c.env.DB.prepare("UPDATE manifestations SET cover_failed_urls='[]' WHERE id=?").bind(id).run();
   const cache = (caches as any).default as Cache; await cache.delete(new Request(new URL('/cover-cache/' + id, c.req.url).toString())); return go(c, '/admin/books/' + id, '書影を再検索できる状態にしました');
+});
+
+// 書誌情報の再取得: 外部に問い合わせて今の内容と並べ、選んだ項目だけを置き換える(手で直した内容を勝手に上書きしない)
+const REFETCH = [['title', 'title', '書名', 300], ['title_kana', 'titleKana', '書名(読み)', 300], ['subtitle', 'subtitle', '副書名', 300], ['authors', 'authors', '著者', 500], ['publisher', 'publisher', '出版社', 500],
+  ['pub_date', 'pubDate', '出版日', 20], ['series', 'series', 'シリーズ', 500], ['ndc', 'ndc', '分類(NDC)', 20], ['subjects', 'subjects', '件名', 500], ['description', 'description', '内容', 2000], ['cover_url', 'coverUrl', '書影の取得先', 500]] as const;
+admin.post('/admin/books/:id/refetch', async (c) => {
+  const id = c.req.param('id'), back = '/admin/books/' + id, csrf = c.get('csrf');
+  const m = await c.env.DB.prepare('SELECT * FROM manifestations WHERE id=?').bind(id).first<any>(); if (!m) return c.text('not found', 404);
+  if (!m.isbn13) return go(c, back, undefined, 'ISBNがないため再取得できません');
+  const report: string[] = [], b = await lookupIsbn(m.isbn13, report, c.env.GOOGLE_BOOKS_API_KEY);
+  if (!b) return go(c, back, undefined, `書誌情報を取得できませんでした(${report.join(' / ')})`);
+  const rows = REFETCH.map(([col, key, label, max]) => ({ col, label, now: String(m[col] ?? ''), next: String((b as any)[key] ?? '').trim().slice(0, max) }))
+    .filter((r) => r.next && r.next !== r.now && (r.col !== 'cover_url' || isAllowedCoverUrl(r.next)));
+  return AL(c, '書誌情報の再取得', (
+    <Page narrow><p class="sans"><a href={back}>← 書誌の編集に戻る</a></p><h1 class="pt">書誌情報の再取得</h1>
+      <p class="sans"><strong>{m.title}</strong><br /><span class="muted">ISBN {m.isbn13} / 取得元: {b.source}</span></p>
+      {report.length > 0 && <p class="sans muted">取得できなかった取得元: {report.join(' / ')}</p>}
+      {rows.length === 0 ? <p class="sans">今の内容と違う項目はありませんでした。</p> : (
+        <form method="post" action={`${back}/refetch/apply`} class="stack sans"><Csrf token={csrf} /><input type="hidden" name="source" value={b.source} />
+          <p class="muted">置き換える項目にチェックを入れてください。空欄だった項目には最初からチェックが入っています。</p>
+          {rows.map((r) => <label class="refetch"><input type="checkbox" name="use" value={r.col} checked={!r.now} />
+            <span><strong>{r.label}</strong>{r.col === 'cover_url' ? <span class="muted">{r.now ? '別の画像に差し替えます' : '書影を登録します'}</span> : <><span class="muted">今: {r.now || '(空欄)'}</span><span>取得: {r.next}</span></>}</span>
+            <input type="hidden" name={'v_' + r.col} value={r.next} /></label>)}
+          <div><button class="primary" type="submit">選んだ項目を保存</button></div></form>)}
+    </Page>));
+});
+admin.post('/admin/books/:id/refetch/apply', async (c) => {
+  const id = c.req.param('id'), back = '/admin/books/' + id, f = await c.req.parseBody({ all: true }), db = c.env.DB;
+  const use = [f.use ?? []].flat().map(String);
+  const picked = REFETCH.map(([col, , , max]) => ({ col, v: use.includes(col) ? String(f['v_' + col] ?? '').trim().slice(0, max) : '' }))
+    .filter((r) => r.v && (r.col !== 'cover_url' || isAllowedCoverUrl(r.v)));
+  if (!picked.length) return go(c, back, undefined, '置き換える項目が選ばれていません');
+  // 列名は REFETCH の固定値だけを使う
+  const sets = picked.map((r) => `${r.col}=?`);
+  if (picked.some((r) => r.col === 'cover_url')) sets.push("cover_failed_urls='[]'");
+  const r = await db.prepare(`UPDATE manifestations SET ${sets.join(',')}, source=?, updated_at=datetime('now') WHERE id=?`).bind(...picked.map((x) => x.v), String(f.source ?? '').slice(0, 100), id).run();
+  if (!r.meta.changes) return c.text('not found', 404);
+  if (picked.some((x) => x.col === 'cover_url')) await (caches as any).default.delete(new Request(new URL('/cover-cache/' + id, c.req.url).toString()));
+  await audit(db, c.get('user'), 'manifestation_refetch', id, { fields: picked.map((x) => x.col) });
+  return go(c, back, `${picked.length}項目を更新しました`);
 });
 
 // ================= 資料詳細(管理) =================
