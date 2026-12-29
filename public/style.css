@@ -87,6 +87,12 @@ dialog.dlg::backdrop{background:#10233799}
 .wishscan{margin-bottom:14px;max-width:440px}
 .wishscan p{margin:8px 0 0;font-size:13px}
 .wishscan .list li.ng{color:var(--err)}
+.reqcard p{margin:0 0 4px}
+.reqcard .reqtitle{overflow-wrap:anywhere}
+.reqcard form{margin-top:8px}
+.reqform{display:flex;flex-wrap:wrap;gap:8px}
+.reqform select{width:auto}
+.reqform input[type=text]{flex:1;min-width:180px}
 
 /* 管理しおり印刷 */
 .bm-sheet{display:grid;grid-template-columns:repeat(4,1fr);gap:0;width:210mm}
@@ -184,6 +190,7 @@ form.lend{margin-top:6px}
   .tablewrap table.t.myloans td:last-child,.tablewrap table.t.myresv td:last-child{min-width:0}
   .tablewrap table.mywish tr{display:grid;grid-template-columns:auto minmax(0,1fr);border-bottom:1px solid var(--line);padding:10px 0}
   .tablewrap table.mywish td:nth-child(n+3){grid-column:1/-1;padding-top:8px}
+  .tablewrap table.mywish td:last-child{display:flex;flex-wrap:wrap;gap:8px}
   .mywish form.hrow{flex-wrap:nowrap}
   .mywish form.hrow select{width:auto;flex:none}
   .mywish form.hrow input[type=text]{flex:1;min-width:0}

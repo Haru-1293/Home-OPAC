@@ -32,9 +32,12 @@ export const AL = (c: any, title: string, children: any, scripts?: string[]) =>
   c.html(<Layout title={title} user={c.get('user')} csrf={c.get('csrf')} active="admin" appName={c.env.APP_NAME} scripts={scripts} ok={c.get('flash')?.ok} err={c.get('flash')?.err}>{children}</Layout>);
 export const go = (c: any, path: string, m?: string, e?: string) => flashRedirect(c, path, m, e);
 
-admin.get('/admin', (c) => AL(c, '管理機能', (
-  <Page><h1 class="pt">図書室の管理</h1><p class="muted">管理者も通常の利用者機能(<a href="/my-library">マイライブラリ</a>)を利用できます。</p>
-    <div class="grid mt-3">{ADMIN_MENU.map((m) => <a class="tile" href={m.href}><Icon n={m.icon} size={24} /><strong>{m.t}</strong><small>{m.s}</small></a>)}</div></Page>)));
+admin.get('/admin', async (c) => {
+  const waiting = (await c.env.DB.prepare("SELECT COUNT(*) n FROM purchase_requests WHERE status='pending'").first<{ n: number }>())?.n ?? 0;
+  return AL(c, '管理機能', (
+  <Page><h1 class="pt">図書室の管理</h1>{waiting > 0 && <p class="sans"><a href="/admin/requests">未対応の購入リクエストが{waiting}件あります</a></p>}<p class="muted">管理者も通常の利用者機能(<a href="/my-library">マイライブラリ</a>)を利用できます。</p>
+    <div class="grid mt-3">{ADMIN_MENU.map((m) => <a class="tile" href={m.href}><Icon n={m.icon} size={24} /><strong>{m.t}</strong><small>{m.s}</small></a>)}</div></Page>));
+});
 
 // ================= お知らせ =================
 const NEWS_TAGS = ['お知らせ', '開室', '利用', '新着'];

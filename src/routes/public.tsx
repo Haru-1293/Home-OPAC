@@ -72,7 +72,7 @@ pub.get('/catalog', async (c) => {
       {(q.ndc || (q.f === 'ndc' && normalizeNdc(q.q))) ? <p class="meta" style="margin:16px 0 0">分類: <NdcTrail code={q.ndc || q.q} /></p> : null}
       <p class="meta" style="margin-top:20px">{total}件 {total > 0 && <a href={exportUrl} style="text-decoration:underline;margin-left:10px">TSVでエクスポート</a>}</p>
       {total > 1 && (<nav class="sortbar" aria-label="並べ替え">{SORTS.map(([v, l]) => <a href={sortUrl(v)} aria-current={q.sort === v ? 'true' : undefined}>{l}</a>)}</nav>)}
-      {rows.length === 0 && <p class="sans muted">該当する資料がありません。</p>}
+      {rows.length === 0 && <p class="sans muted">該当する資料がありません。{c.get('user') && <> <a href="/my-library#requests">購入をリクエストする</a></>}</p>}
       {(() => {
         const list = rows.map((r) => (
           <div class="result">

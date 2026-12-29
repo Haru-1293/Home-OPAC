@@ -1,7 +1,7 @@
 /** 全データのバックアップと復元。ログイン中の状態や1回限りの一時データは含めない */
 
 /** 親テーブルが先(復元時はこの順に入れ、逆順に消す) */
-export const BACKUP_TABLES = ['settings', 'users', 'identities', 'passkeys', 'member_invite_codes', 'member_invite_uses', 'shelves', 'manifestations', 'magazines', 'items', 'loans', 'reservations', 'wishlist', 'announcements', 'mail_accounts', 'mail_templates', 'audit_log'] as const;
+export const BACKUP_TABLES = ['settings', 'users', 'identities', 'passkeys', 'member_invite_codes', 'member_invite_uses', 'shelves', 'manifestations', 'magazines', 'items', 'loans', 'reservations', 'wishlist', 'purchase_requests', 'announcements', 'mail_accounts', 'mail_templates', 'audit_log'] as const;
 /** バックアップしないが users を参照するので、復元の前に空にする */
 const CLEAR_ONLY = ['admin_invites', 'import_rows', 'import_jobs', 'sessions'];
 const APP = 'home-opac', VERSION = 1;
@@ -36,6 +36,8 @@ export async function restoreBackup(db: D1Database, text: string, me: { id: stri
   let b: Backup;
   try { b = JSON.parse(text); } catch { throw new RestoreError('ファイルを読み取れません(JSONではありません)'); }
   if (b?.app !== APP || b.version !== VERSION || !b.tables) throw new RestoreError('このアプリのバックアップファイルではありません');
+  // 購入リクエスト機能より前に取ったバックアップには、この表がない
+  b.tables.purchase_requests ??= [];
   for (const t of BACKUP_TABLES) {
     const rows = b.tables[t];
     if (!Array.isArray(rows) || rows.some((r) => !r || typeof r !== 'object' || Array.isArray(r))) throw new RestoreError(`ファイルが壊れています(${t})`);

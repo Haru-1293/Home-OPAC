@@ -6,6 +6,7 @@ export const ADMIN_MENU: { href: string; t: string; s: string; icon: IconName }[
   { href: '/admin/loans', t: '貸出中の一覧', s: '借りている人・返却期限・超過', icon: 'users' },
   { href: '/admin/register', t: '本の登録', s: 'ISBN・雑誌のバーコードで登録', icon: 'book-open' },
   { href: '/admin/catalog', t: '書籍一覧', s: '所蔵の確認・編集・除籍', icon: 'library' },
+  { href: '/admin/requests', t: '購入リクエスト', s: '買ってほしい本の確認と返事', icon: 'book-marked' },
   { href: '/admin/import', t: 'CSV一括登録', s: '管理番号とISBNから一括登録', icon: 'book-marked' },
   { href: '/admin/bookmarks', t: '管理しおり', s: '管理番号の発行・一括印刷', icon: 'bookmark' },
   { href: '/admin/locate', t: '所在と書誌の確認', s: 'バーコードを続けて読み取り', icon: 'map-pin' },

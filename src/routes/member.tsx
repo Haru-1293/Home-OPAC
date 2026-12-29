@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
-import { Layout, Page, Csrf } from '../views/layout';
+import { Layout, Page, Csrf, fmtDate } from '../views/layout';
+import { REQUEST_STATUS, type RequestStatus } from '../lib/requests';
 import { requireUser } from '../middleware';
 import { flashRedirect } from '../lib/flash';
 import { enabledProviders } from '../lib/auth';
@@ -26,6 +27,7 @@ member.get('/my-library', async (c) => {
   const loans = (await db.prepare(`SELECT i.control_number,m.title,m.id mid,l.due_date,l.renewals FROM loans l JOIN items i ON i.id=l.item_id LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE l.user_id=? AND l.returned_at IS NULL ORDER BY l.due_date`).bind(u.id).all<any>()).results;
   const resv = (await db.prepare(`SELECT r.id,r.status,m.title,m.id mid,(SELECT COUNT(*) FROM reservations x WHERE x.manifestation_id=r.manifestation_id AND x.status IN ('waiting','ready') AND x.created_at<=r.created_at AND x.id<>r.id) ahead FROM reservations r JOIN manifestations m ON m.id=r.manifestation_id WHERE r.user_id=? AND r.status IN ('waiting','ready') ORDER BY r.created_at`).bind(u.id).all<any>()).results;
   const wish = (await db.prepare(`SELECT w.id,w.memo,w.priority,m.id mid,m.title,m.authors,m.isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') owned FROM wishlist w JOIN manifestations m ON m.id=w.manifestation_id WHERE w.user_id=? ORDER BY w.priority, w.created_at DESC`).bind(u.id).all<any>()).results;
+  const reqs = (await db.prepare('SELECT id,title,authors,memo,status,reply,created_at FROM purchase_requests WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT 50').bind(u.id).all<any>()).results;
   const ids = (await db.prepare('SELECT id,provider,email,created_at FROM identities WHERE user_id=? ORDER BY created_at').bind(u.id).all<any>()).results;
   const pks = (await db.prepare('SELECT id,name,device_type,backed_up,created_at,last_used_at FROM passkeys WHERE user_id=? ORDER BY created_at').bind(u.id).all<any>()).results;
   const sess = (await db.prepare("SELECT id_hash,created_at,user_agent FROM sessions WHERE user_id=? AND expires_at>datetime('now') ORDER BY created_at DESC").bind(u.id).all<any>()).results;
@@ -34,7 +36,7 @@ member.get('/my-library', async (c) => {
   const origin = new URL(c.req.url).origin;
   void origin;
   const pr = ['', '高', '中', '低'];
-  return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js", "/passkey.js", "/scanner.js", "/wishscan.js"]} ok={c.get('flash')?.ok} err={c.get('flash')?.err}>
+  return c.html(<Layout title="マイライブラリ" user={u} csrf={csrf} active="my" appName={c.env.APP_NAME} scripts={["/app.js", "/passkey.js", "/scanner.js", "/wishscan.js", "/reqscan.js"]} ok={c.get('flash')?.ok} err={c.get('flash')?.err}>
     <Page>
       <h1 class="pt">マイライブラリ</h1>
       <h2 class="section-title" id="loans">貸出中の本</h2>
@@ -63,11 +65,30 @@ member.get('/my-library', async (c) => {
         <Csrf token={csrf} />
         <label class="f">ISBN・雑誌の番号<input type="text" name="isbn" id="wishIsbn" autocomplete="off" required placeholder="978-4-..." /></label><label class="f">メモ<input type="text" name="memo" maxlength={200} /></label>
         <label class="f">優先度<select name="priority"><option value="1">高</option><option value="2" selected>中</option><option value="3">低</option></select></label><button class="primary" type="submit">追加</button></form>
-      <p class="notice">未所有の本を保存する個人リストです。登録しても蔵書(所蔵)にはならず、購入リクエストにもなりません。</p>
+      <p class="notice">未所有の本を保存する個人リストです。登録しただけでは管理者に届きません。買ってほしい本は「購入をリクエスト」を押してください。</p>
       {wish.length > 0 && <div class="tablewrap"><table class="t mywish"><tbody>{wish.map((w) => <tr><td><img src={`/cover/${w.mid}`} alt="" width="42" height="60" style="object-fit:cover" loading="lazy" /></td>
         <td><strong>{w.title}</strong><br /><span class="muted">{w.authors}{w.isbn13 ? ` / ${w.isbn13}` : ''}</span>{w.owned > 0 && <> <a class="badge" href={`/books/${w.mid}`}>蔵書あり</a></>}</td>
         <td><form method="post" action={`/my-library/wishlist/${w.id}/update`} class="hrow"><Csrf token={csrf} /><select name="priority" aria-label="優先度">{[1, 2, 3].map((p) => <option value={p} selected={w.priority === p}>{pr[p]}</option>)}</select><input type="text" name="memo" value={w.memo} maxlength={200} aria-label="メモ" /><button class="secondary small" type="submit">保存</button></form></td>
-        <td><form method="post" action={`/my-library/wishlist/${w.id}/delete`}><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></td></tr>)}</tbody></table></div>}
+        <td><form method="post" action={`/my-library/wishlist/${w.id}/delete`}><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form>{w.owned === 0 && <form method="post" action={`/my-library/wishlist/${w.id}/request`}><Csrf token={csrf} /><button class="secondary small" type="submit">購入をリクエスト</button></form>}</td></tr>)}</tbody></table></div>}
+      <h2 class="section-title" id="requests">購入リクエスト</h2>
+      <p class="sans muted">買ってほしい本を管理者に伝えます。ISBNがあれば書名は自動で入ります。</p>
+      <div class="wishscan noprint">
+        <button class="secondary" type="button" id="reqCamBtn">バーコードを読み取る</button>
+        <div id="reqCamWrap" class="cam wide" hidden><video id="reqVideo" playsinline muted></video><div class="frame wide"></div></div>
+        <p id="reqHint" class="muted" role="status"></p>
+      </div>
+      <form method="post" action="/my-library/requests" class="stack"><Csrf token={csrf} />
+        <label class="f">ISBN(任意)<input type="text" name="isbn" id="reqIsbn" autocomplete="off" placeholder="978-4-..." /></label>
+        <label class="f">書名(ISBNがないとき)<input type="text" name="title" maxlength={300} /></label>
+        <label class="f">ひとこと(任意)<input type="text" name="memo" maxlength={200} /></label>
+        <div><button class="primary" type="submit">リクエストする</button></div></form>
+      {reqs.map((r) => <div class="box sans reqcard">
+        <p class="reqtitle"><span class={`badge${r.status === 'declined' ? ' gray' : r.status === 'planned' ? ' loan' : ''}`}>{REQUEST_STATUS[r.status as RequestStatus]}</span> <strong>{r.title}</strong></p>
+        <p class="muted">{[r.authors, fmtDate(r.created_at)].filter(Boolean).join(' / ')}</p>
+        {r.memo && <p>{r.memo}</p>}
+        {r.reply && <p>管理者から: {r.reply}</p>}
+        <form method="post" action={`/my-library/requests/${r.id}/delete`} data-confirm="このリクエストを削除します。よろしいですか?"><Csrf token={csrf} /><button class="danger small" type="submit">{r.status === 'pending' || r.status === 'planned' ? '取り消す' : '削除'}</button></form>
+      </div>)}
       <h2 class="section-title" id="settings">利用者設定</h2>
       <div class="box sans"><h2>連携アカウント</h2>
         <ul class="list">{ids.map((i) => <li><span>{i.provider === 'google' ? 'Google' : 'Microsoft'}　<span class="muted">{i.email ?? ''}</span></span>
