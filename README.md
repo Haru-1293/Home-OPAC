@@ -52,6 +52,7 @@ GitHub リポジトリを Workers Builds に接続すると、`main` への push
 | `PUBLIC_BASE_URL` | 変数(任意) | `[vars]` | `https://lib.example.com` 形式。招待メールのURLに使用 |
 | `APP_NAME` | 変数(任意) | `[vars]` | 既定「私の図書室」 |
 | `D1_DATABASE_ID` | 変数(任意) | `database_id` | 未指定なら名前(下記)でD1を検索し、無ければ自動作成 |
+| (地域移動) | - | - | アカウントに `opac-apac` があると、初回のデプロイで `opac` の中身をコピーして切り替えます(`scripts/move-db.mjs`) |
 | `D1_DATABASE_NAME` / `WORKER_NAME` | 変数(任意) | 名前の上書き | 既定 `opac` / `my-library-opac` |
 
 4. 初回デプロイでは D1 が自動作成され(wrangler 4.45 以降の自動プロビジョニング)、続けて `migrations/` が適用されます。2回目以降は **マイグレーション → デプロイ** の順で実行します。

@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collect, render, findDbId, SECRETS } from './deploy-lib.mjs';
+import { MOVE, planMove, copyDatabase, markSql } from './move-db.mjs';
 
 const dry = process.argv.includes('--dry-run');
 const GENERATED = 'wrangler.generated.toml';
@@ -37,14 +38,48 @@ if (!googleOk && !msOk) console.warn('⚠ Google / Microsoft のOAuthクライ�
 if (!vars.PUBLIC_BASE_URL) console.warn('⚠ PUBLIC_BASE_URL 未設定: 招待メールのURLは受信リクエストのオリジンから生成されます');
 
 const migrate = () => wrangler(['d1', 'migrations', 'apply', 'DB', '--remote', '-c', GENERATED]);
-let secretsDir;
+/** D1の地域移動(scripts/move-db.mjs)。切り替え先を返す。新しくコピーしたときは mark を返す */
+function moveDb(currentId, dir) {
+  const list = wrangler(['d1', 'list', '--json'], { capture: true });
+  // 一覧が取れないまま進むと、移行後に古いDBへ戻してしまうおそれがあるので中止する
+  if (list.status !== 0) throw new Error('D1 の一覧を取得できませんでした');
+  const plan = planMove(list.stdout, currentId);
+  if (!plan) return { id: currentId, name: d1Name };
+  const conf = { old: join(process.cwd(), 'wrangler.old.generated.toml'), new: join(process.cwd(), GENERATED) };
+  if (plan.from) writeFileSync(conf.old, render(template, { vars, d1Id: plan.from, d1Name: MOVE.from, workerName }));
+  writeFileSync(conf.new, render(template, { vars, d1Id: plan.to, d1Name: MOVE.to, workerName }));
+  const run = (db, args, opts) => {
+    const r = wrangler(['d1', ...args, '--remote', '-c', conf[db]], opts);
+    if (r.status !== 0) { console.error(r.stdout); throw new Error(`D1 の操作に失敗しました(${args[0]})`); }
+    return r;
+  };
+  const dump = join(dir, 'dump.sql');
+  const result = copyDatabase({
+    query: (db, sql) => JSON.parse(run(db, ['execute', 'DB', '--json', '--command', sql], { capture: true }).stdout)[0].results,
+    exportOld: () => {
+      if (!plan.from) throw new Error(`コピー元の ${MOVE.from} がありません`);
+      run('old', ['export', 'DB', '--output', dump], { capture: true });
+    },
+    importNew: () => run('new', ['execute', 'DB', '--yes', '--file', dump], { capture: true }),
+  });
+  return { id: plan.to, name: MOVE.to, mark: result === 'copied' ? () => run('new', ['execute', 'DB', '--command', markSql], { capture: true }) : undefined };
+}
+
+let secretsDir, dumpDir;
 try {
-  let id = lookupDbId();
+  let id = lookupDbId(), mark;
   write(id);
   if (dry) {
     wrangler(['deploy', '--dry-run', '-c', GENERATED]);
     console.log('✔ dry-run 完了(設定ファイル:', GENERATED + ')');
     process.exit(0);
+  }
+  {
+    // ダンプには利用者の情報が入るので、本人だけが読める一時フォルダに置いて、終わったら消す
+    dumpDir = mkdtempSync(join(tmpdir(), 'opac-dump-'));
+    const moved = moveDb(id, dumpDir);
+    id = moved.id; mark = moved.mark;
+    if (id) writeFileSync(GENERATED, render(template, { vars, d1Id: id, d1Name: moved.name, workerName }));
   }
   const deployArgs = ['deploy', '-c', GENERATED];
   if (Object.keys(secrets).length) {
@@ -63,8 +98,11 @@ try {
     write(id);
     console.log('▶ D1 マイグレーション(初回デプロイ後)'); migrate();
   }
+  mark?.();
   console.log('✔ デプロイ完了');
 } finally {
   if (secretsDir) rmSync(secretsDir, { recursive: true, force: true });
+  if (dumpDir) rmSync(dumpDir, { recursive: true, force: true });
+  rmSync('wrangler.old.generated.toml', { force: true });
 }
 void SECRETS;
