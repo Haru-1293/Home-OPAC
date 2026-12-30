@@ -21,7 +21,7 @@ async function setup() {
   const call = (path: string, sid = 's', fields?: [string, string][]) => worker.fetch(new Request(ORIGIN + path, { method: fields ? 'POST' : 'GET', body: fields ? new URLSearchParams([['_csrf', 'tok'], ...fields]).toString() : undefined,
     headers: { cookie: 'sid=' + sid, origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' } }), env, { waitUntil() {}, passThroughOnException() {} } as any);
   const book = () => raw.prepare("SELECT title,authors,publisher,cover_url FROM manifestations WHERE id='m1'").get() as any;
-  return { call, book };
+  return { call, book, env };
 }
 
 describe('書誌情報の再取得', () => {
@@ -50,5 +50,23 @@ describe('書誌情報の再取得', () => {
     const t = await setup();
     expect((await t.call('/admin/books/m1/refetch/apply', 'u', [['use', 'title'], ['v_title', 'x']])).status).toBe(403);
     expect(t.book().title).toBe('手で直した書名');
+  });
+});
+
+describe('まとめて再取得', () => {
+  const run = async (overwrite: boolean) => {
+    const t = await setup();
+    const res = await worker.fetch(new Request(ORIGIN + '/admin/api/refetch', { method: 'POST', body: JSON.stringify({ codes: ['B000001'], overwrite }), headers: { cookie: 'sid=s', origin: ORIGIN, 'x-csrf-token': 'tok', 'content-type': 'application/json' } }), t.env, { waitUntil() {}, passThroughOnException() {} } as any);
+    return { t, j: await res.json() as any };
+  };
+  it('標準では空欄だけを埋める', async () => {
+    const { t, j } = await run(false);
+    expect(t.book()).toMatchObject({ title: '手で直した書名', authors: '取得した著者' });
+    expect(j.results[0].updated).toContain('著者');
+    expect(j.next).toBeNull();
+  });
+  it('上書きを選ぶと入力済みの項目も置き換える', async () => {
+    const { t } = await run(true);
+    expect(t.book()).toMatchObject({ title: '取得した書名', cover_url: null });
   });
 });

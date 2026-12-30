@@ -11,7 +11,7 @@ import { PAGE_SIZE, Pager } from '../views/pager';
 import { formatControl, parseControl, controlDigits } from '../lib/control';
 import { code128Svg } from '../lib/code128';
 import { qrSvg } from '../lib/qr';
-import { fromNdl, lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup, isAllowedCoverUrl, fromOpenBDs } from '../lib/books';
+import { fromNdl, lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup, isAllowedCoverUrl, fromOpenBDs, NDL_REFETCH_TIMEOUT_MS } from '../lib/books';
 import { normalizeIsbn } from '../lib/isbn';
 import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
@@ -492,14 +492,48 @@ admin.post('/admin/books/:id/cover-reset', async (c) => {
 // 書誌情報の再取得: 外部に問い合わせて今の内容と並べ、選んだ項目だけを置き換える(手で直した内容を勝手に上書きしない)
 const REFETCH = [['title', 'title', '書名', 300], ['title_kana', 'titleKana', '書名(読み)', 300], ['subtitle', 'subtitle', '副書名', 300], ['authors', 'authors', '著者', 500], ['authors_kana', 'authorsKana', '著者(読み)', 500], ['price', 'price', '価格(本体・円)', 10], ['publisher', 'publisher', '出版社', 500],
   ['pub_date', 'pubDate', '出版日', 20], ['series', 'series', 'シリーズ', 500], ['ndc', 'ndc', '分類(NDC)', 20], ['subjects', 'subjects', '件名', 500], ['description', 'description', '内容', 2000], ['cover_url', 'coverUrl', '書影の取得先', 500]] as const;
+/** 取得した内容のうち、今と違う項目 */
+function refetchDiff(m: any, b: object) {
+  return REFETCH.map(([col, key, label, max]) => ({ col, label, now: String(m[col] ?? ''), next: String((b as any)[key] ?? '').trim().slice(0, max) }))
+    .filter((r) => r.next && r.next !== r.now && (r.col !== 'cover_url' || isAllowedCoverUrl(r.next)));
+}
+async function applyRefetch(db: D1Database, id: string, picked: { col: (typeof REFETCH)[number][0]; v: string }[], source: string, reqUrl: string): Promise<boolean> {
+  // 列名は REFETCH の固定値だけを使う
+  const sets = picked.map((r) => `${r.col}=?`), cover = picked.some((r) => r.col === 'cover_url');
+  if (cover) sets.push("cover_failed_urls='[]'");
+  const r = await db.prepare(`UPDATE manifestations SET ${sets.join(',')}, source=?, updated_at=datetime('now') WHERE id=?`).bind(...picked.map((x) => x.v), source.slice(0, 100), id).run();
+  if (r.meta.changes && cover) await (caches as any).default.delete(new Request(new URL('/cover-cache/' + id, reqUrl).toString()));
+  return !!r.meta.changes;
+}
+/** 選んだ冊子の本をまとめて再取得する。1回の呼び出しで REFETCH_STEP 冊(public/bulkmove.js が繰り返し呼ぶ) */
+const REFETCH_STEP = 3;
+admin.post('/admin/api/refetch', async (c) => {
+  const db = c.env.DB, f = await c.req.json<{ codes?: unknown[]; after?: string; overwrite?: boolean }>().catch(() => ({} as { codes?: unknown[]; after?: string; overwrite?: boolean }));
+  const codes = (Array.isArray(f.codes) ? f.codes : []).map((x) => parseControl(String(x))).filter((n): n is number => !!n).slice(0, 1000);
+  const rows = (await db.prepare(`SELECT * FROM manifestations WHERE id IN (SELECT manifestation_id FROM items WHERE control_number IN (SELECT value FROM json_each(?))) AND id>? ORDER BY id LIMIT ?`)
+    .bind(JSON.stringify(codes), String(f.after ?? ''), REFETCH_STEP).all<any>()).results;
+  const found = await lookupIsbns(rows.map((r) => r.isbn13).filter(Boolean), c.env.GOOGLE_BOOKS_API_KEY, NDL_REFETCH_TIMEOUT_MS);
+  const results: { title: string; updated?: string; reason?: string }[] = [];
+  for (const m of rows) {
+    if (!m.isbn13) { results.push({ title: m.title, reason: 'ISBNがないため対象外です' }); continue; }
+    const { data, report } = found.get(m.isbn13)!;
+    if (!data) { results.push({ title: m.title, reason: `取得できませんでした(${report.join(' / ')})` }); continue; }
+    const picked = refetchDiff(m, data).filter((r) => f.overwrite || !r.now);
+    if (picked.length) await applyRefetch(db, m.id, picked.map((r) => ({ col: r.col, v: r.next })), data.source, c.req.url);
+    const failed = report.filter((x) => /HTTP|時間切れ|接続失敗|中断/.test(x)).join(' / ');
+    results.push({ title: m.title, updated: picked.map((r) => r.label).join('・'), reason: failed || undefined });
+  }
+  const n = results.filter((x) => x.updated).length;
+  if (n) await audit(db, c.get('user'), 'manifestation_refetch_bulk', undefined, { count: n, overwrite: !!f.overwrite });
+  return c.json({ ok: true, results, next: rows.length === REFETCH_STEP ? rows[rows.length - 1]!.id : null });
+});
 admin.post('/admin/books/:id/refetch', async (c) => {
   const id = c.req.param('id'), back = '/admin/books/' + id, csrf = c.get('csrf');
   const m = await c.env.DB.prepare('SELECT * FROM manifestations WHERE id=?').bind(id).first<any>(); if (!m) return c.text('not found', 404);
   if (!m.isbn13) return go(c, back, undefined, 'ISBNがないため再取得できません');
-  const report: string[] = [], b = await lookupIsbn(m.isbn13, report, c.env.GOOGLE_BOOKS_API_KEY);
+  const report: string[] = [], b = await lookupIsbn(m.isbn13, report, c.env.GOOGLE_BOOKS_API_KEY, NDL_REFETCH_TIMEOUT_MS);
   if (!b) return go(c, back, undefined, `書誌情報を取得できませんでした(${report.join(' / ')})`);
-  const rows = REFETCH.map(([col, key, label, max]) => ({ col, label, now: String(m[col] ?? ''), next: String((b as any)[key] ?? '').trim().slice(0, max) }))
-    .filter((r) => r.next && r.next !== r.now && (r.col !== 'cover_url' || isAllowedCoverUrl(r.next)));
+  const rows = refetchDiff(m, b);
   return AL(c, '書誌情報の再取得', (
     <Page narrow><p class="sans"><a href={back}>← 書誌の編集に戻る</a></p><h1 class="pt">書誌情報の再取得</h1>
       <p class="sans"><strong>{m.title}</strong><br /><span class="muted">ISBN {m.isbn13} / 取得元: {b.source}</span></p>
@@ -519,12 +553,7 @@ admin.post('/admin/books/:id/refetch/apply', async (c) => {
   const picked = REFETCH.map(([col, , , max]) => ({ col, v: use.includes(col) ? String(f['v_' + col] ?? '').trim().slice(0, max) : '' }))
     .filter((r) => r.v && (r.col !== 'cover_url' || isAllowedCoverUrl(r.v)));
   if (!picked.length) return go(c, back, undefined, '置き換える項目が選ばれていません');
-  // 列名は REFETCH の固定値だけを使う
-  const sets = picked.map((r) => `${r.col}=?`);
-  if (picked.some((r) => r.col === 'cover_url')) sets.push("cover_failed_urls='[]'");
-  const r = await db.prepare(`UPDATE manifestations SET ${sets.join(',')}, source=?, updated_at=datetime('now') WHERE id=?`).bind(...picked.map((x) => x.v), String(f.source ?? '').slice(0, 100), id).run();
-  if (!r.meta.changes) return c.text('not found', 404);
-  if (picked.some((x) => x.col === 'cover_url')) await (caches as any).default.delete(new Request(new URL('/cover-cache/' + id, c.req.url).toString()));
+  if (!(await applyRefetch(db, id, picked, String(f.source ?? ''), c.req.url))) return c.text('not found', 404);
   await audit(db, c.get('user'), 'manifestation_refetch', id, { fields: picked.map((x) => x.col) });
   return go(c, back, `${picked.length}項目を更新しました`);
 });

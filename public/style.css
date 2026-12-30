@@ -89,7 +89,9 @@ table.t th{background:#eef2f7;font-weight:600;white-space:nowrap}
 .bulkbar[hidden]{display:none}
 .bulkbar span{font-weight:700;margin-right:auto}
 .bulkbar select{width:auto;max-width:100%}
-@media(max-width:991px){.bulkbar{bottom:calc(58px + env(safe-area-inset-bottom))}}
+@media(max-width:991px){.bulkbar{bottom:calc(58px + env(safe-area-inset-bottom));padding:8px 10px;gap:6px}
+.bulkbar .primary,.bulkbar .secondary,.bulkbar select{font-size:13px;padding-top:5px;padding-bottom:5px;min-height:0}
+.bulkbar .checkline{font-size:12px}}
 .detail{display:grid;grid-template-columns:200px 1fr;gap:28px}
 .detail img.cover{width:200px;height:286px}
 .adv{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:16px;margin:8px 0 18px;display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));font-size:14px}
@@ -108,6 +110,8 @@ dialog.dlg::backdrop{background:#10233799}
 .refetch>span{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
 .desc{white-space:pre-line;overflow-wrap:anywhere;max-width:44em;line-height:1.8}
 .checkline{display:flex;align-items:center;gap:8px}
+.bulkfetch{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bulkfetch [hidden]{display:none}
 .checkline input,.userpick input[type=checkbox]{width:auto;flex:none}
 .userpick{border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:0}
 .userpick legend{float:none;width:auto;font-size:14px;margin:0;padding:0 4px}

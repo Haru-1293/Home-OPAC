@@ -75,13 +75,15 @@ function pickNdc(item: string): string | undefined {
 }
 /** 国立国会図書館サーチは応答に時間がかかることがあるので、他より長く待つ */
 const NDL_TIMEOUT_MS = 25_000;
+/** 再取得は、時間がかかっても取り直したい操作なのでさらに長く待つ */
+export const NDL_REFETCH_TIMEOUT_MS = 60_000;
 /**
  * 国立国会図書館サーチ OpenSearch。出典: 国立国会図書館サーチ
  * 対象は国立国会図書館の蔵書データ(iss-ndl-opac。CC BYで利用申請が不要)に絞る。
  * 同じISBNに複数の書誌があるときは、分類番号を持つものを使う
  */
-export async function fromNdl(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
-  const t = await fetchText(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}&dpid=iss-ndl-opac&cnt=5`, '国立国会図書館', report, {}, NDL_TIMEOUT_MS);
+export async function fromNdl(isbn: string, report: string[] = [], timeoutMs = NDL_TIMEOUT_MS): Promise<Partial<BiblioData> | null> {
+  const t = await fetchText(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}&dpid=iss-ndl-opac&cnt=5`, '国立国会図書館', report, {}, timeoutMs);
   if (!t) return null;
   const items = [...t.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]!).filter((x) => tagAll(x, 'dc:title')[0]);
   const item = items.find((x) => pickNdc(x)) ?? items[0]; if (!item) return null;
@@ -127,7 +129,7 @@ export const LOOKUP_BATCH_MAX = 10;
 export interface Lookup { data: BiblioData | null; report: string[] }
 
 /** 正規化済みISBNをまとめて調べる(呼び出し側で LOOKUP_BATCH_MAX 以下にする) */
-export async function lookupIsbns(isbns: string[], googleKey?: string): Promise<Map<string, Lookup>> {
+export async function lookupIsbns(isbns: string[], googleKey?: string, ndlTimeoutMs?: number): Promise<Map<string, Lookup>> {
   const list = [...new Set(isbns)].slice(0, LOOKUP_BATCH_MAX), out = new Map<string, Lookup>();
   if (!list.length) return out;
   const bdReport: string[] = [], bd = await fetchOpenBD(list, bdReport);
@@ -138,7 +140,7 @@ export async function lookupIsbns(isbns: string[], googleKey?: string): Promise<
     for (const isbn of list) {
       const own: string[] = [];
       if (failed >= 2) { ndl.set(isbn, { data: null, report: ['国立国会図書館: 続けて失敗したため中断'] }); continue; }
-      const data = await askSource('国立国会図書館', own, (r) => fromNdl(isbn, r));
+      const data = await askSource('国立国会図書館', own, (r) => fromNdl(isbn, r, ndlTimeoutMs));
       failed = own.some((x) => /HTTP|時間切れ|接続失敗/.test(x)) ? failed + 1 : 0;
       ndl.set(isbn, { data, report: own });
     }
@@ -161,9 +163,9 @@ export async function lookupIsbns(isbns: string[], googleKey?: string): Promise<
   });
   return out;
 }
-export async function lookupIsbn(raw: string, report: string[] = [], googleKey?: string): Promise<BiblioData | null> {
+export async function lookupIsbn(raw: string, report: string[] = [], googleKey?: string, ndlTimeoutMs?: number): Promise<BiblioData | null> {
   const isbn = normalizeIsbn(raw); if (!isbn) return null;
-  const r = (await lookupIsbns([isbn], googleKey)).get(isbn)!;
+  const r = (await lookupIsbns([isbn], googleKey, ndlTimeoutMs)).get(isbn)!;
   report.push(...r.report);
   return r.data;
 }
