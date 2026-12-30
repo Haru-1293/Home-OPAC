@@ -767,6 +767,11 @@ admin.post('/admin/api/ndl-check', async (c) => {
       lines.push(r.ok ? `${name}: 応答あり(HTTP 200。分類番号は${found ? '含まれています' : `見つかりません: ${body}`})` : `${name}: HTTP ${r.status}(server: ${r.headers.get('server') ?? '-'} / retry-after: ${r.headers.get('retry-after') ?? '-'})${body}`);
     } catch (e) { lines.push(`${name}: ${(e as Error).name === 'TimeoutError' ? '時間切れ' : '接続失敗'}`); }
   }
+  // このサーバーがどこから問い合わせているか
+  try {
+    const t = await (await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(5_000) })).text();
+    lines.unshift(`サーバーの場所: ${/^loc=(.*)$/m.exec(t)?.[1] ?? '?'} / ${/^colo=(.*)$/m.exec(t)?.[1] ?? '?'}`);
+  } catch { /* 表示できなくても確認は続ける */ }
   return c.json({ ok: true, result: '\n' + lines.join('\n') });
 });
 
