@@ -737,12 +737,27 @@ admin.post('/admin/books/:id/delete', async (c) => {
 const CHECK_ISBN = '9784140887028';
 admin.get('/admin/ndl-check', (c) => AL(c, '接続確認', (
   <Page narrow><h1 class="pt">国立国会図書館への接続確認</h1><p class="sans"><a href="/admin/catalog" style="text-decoration:underline">← 書籍一覧</a></p>
-    <div class="box sans"><p style="margin-top:0">サーバーとこの端末のそれぞれから、同じ本(ISBN {CHECK_ISBN})を1回ずつ問い合わせます。</p>
+    <div class="box sans"><p style="margin-top:0">同じ本(ISBN {CHECK_ISBN})を、サーバーからは名乗り方を変えて3回、この端末からは1回問い合わせます。10秒ほどかかります。</p>
       <button type="button" class="primary" id="ndlCheckGo" data-isbn={CHECK_ISBN}>確認する</button>
-      <p id="ndlServer" role="status"></p><p id="ndlBrowser" role="status"></p></div></Page>), ['/ndlcheck.js']));
+      <p id="ndlServer" role="status" style="white-space:pre-line;overflow-wrap:anywhere"></p><p id="ndlBrowser" role="status"></p></div></Page>), ['/ndlcheck.js']));
+// 名乗り方(User-Agentなど)で結果が変わるかを調べる。ブラウザを装う値は使わない
+const NDL_PROBES: [string, Record<string, string>][] = [
+  ['今の名乗り', { 'user-agent': 'MyLibraryOPAC/1.0 (personal library; contact: owner)', accept: '*/*' }],
+  ['連絡先URL付きの名乗り', { 'user-agent': 'Home-OPAC/1.0 (+https://github.com/Haru-1293/Home-OPAC)', accept: 'application/rss+xml, application/xml;q=0.9', 'accept-language': 'ja' }],
+  ['名乗りなし', {}],
+];
 admin.post('/admin/api/ndl-check', async (c) => {
-  const report: string[] = [], d = await fromNdl(CHECK_ISBN, report);
-  return c.json({ ok: true, result: d ? `取得できました(分類番号 ${d.ndc ?? 'なし'})` : report[0] ?? '該当なし' });
+  const lines: string[] = [];
+  for (const [name, headers] of NDL_PROBES) {
+    if (lines.length) await new Promise((r) => setTimeout(r, 1500)); // 続けざまに問い合わせない
+    try {
+      const r = await fetch(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${CHECK_ISBN}&dpid=iss-ndl-opac&cnt=5`, { headers, cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+      const body = (await r.text()).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+      // 失敗のときは、どこが断っているかの手がかりも出す
+      lines.push(r.ok ? `${name}: 取得できました` : `${name}: HTTP ${r.status}(server: ${r.headers.get('server') ?? '-'} / retry-after: ${r.headers.get('retry-after') ?? '-'})${body}`);
+    } catch (e) { lines.push(`${name}: ${(e as Error).name === 'TimeoutError' ? '時間切れ' : '接続失敗'}`); }
+  }
+  return c.json({ ok: true, result: '\n' + lines.join('\n') });
 });
 
 // ================= バックアップ =================
