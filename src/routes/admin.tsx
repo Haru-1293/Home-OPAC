@@ -737,24 +737,31 @@ admin.post('/admin/books/:id/delete', async (c) => {
 const CHECK_ISBN = '9784140887028';
 admin.get('/admin/ndl-check', (c) => AL(c, '接続確認', (
   <Page narrow><h1 class="pt">国立国会図書館への接続確認</h1><p class="sans"><a href="/admin/catalog" style="text-decoration:underline">← 書籍一覧</a></p>
-    <div class="box sans"><p style="margin-top:0">同じ本(ISBN {CHECK_ISBN})を、サーバーからは名乗り方を変えて3回、この端末からは1回問い合わせます。10秒ほどかかります。</p>
+    <div class="box sans"><p style="margin-top:0">同じ本(ISBN {CHECK_ISBN})を、サーバーからはAPIの種類と名乗り方を変えて5回、この端末からは1回問い合わせます。20秒ほどかかります。</p>
       <button type="button" class="primary" id="ndlCheckGo" data-isbn={CHECK_ISBN}>確認する</button>
       <p id="ndlServer" role="status" style="white-space:pre-line;overflow-wrap:anywhere"></p><p id="ndlBrowser" role="status"></p></div></Page>), ['/ndlcheck.js']));
 // 名乗り方(User-Agentなど)で結果が変わるかを調べる。ブラウザを装う値は使わない
-const NDL_PROBES: [string, Record<string, string>][] = [
+const NDL_API = 'https://ndlsearch.ndl.go.jp/api/';
+const NDL_OPENSEARCH = `${NDL_API}opensearch?isbn=${CHECK_ISBN}&dpid=iss-ndl-opac&cnt=5`;
+const NDL_SRU = `${NDL_API}sru?operation=searchRetrieve&version=1.2&recordSchema=dcndl&recordPacking=xml&onlyBib=true&maximumRecords=5&query=${encodeURIComponent(`isbn="${CHECK_ISBN}" AND dpid="iss-ndl-opac"`)}`;
+const NDL_UA = { 'user-agent': 'Home-OPAC/1.0 (+https://github.com/Haru-1293/Home-OPAC)' };
+const NDL_PROBES: [string, Record<string, string>, string?][] = [
   ['今の名乗り', { 'user-agent': 'MyLibraryOPAC/1.0 (personal library; contact: owner)', accept: '*/*' }],
   ['連絡先URL付きの名乗り', { 'user-agent': 'Home-OPAC/1.0 (+https://github.com/Haru-1293/Home-OPAC)', accept: 'application/rss+xml, application/xml;q=0.9', 'accept-language': 'ja' }],
   ['名乗りなし', {}],
+  ['SRU(連絡先URL付きの名乗り)', NDL_UA, NDL_SRU],
+  ['SRU(名乗りなし)', {}, NDL_SRU],
 ];
 admin.post('/admin/api/ndl-check', async (c) => {
   const lines: string[] = [];
-  for (const [name, headers] of NDL_PROBES) {
+  for (const [name, headers, url = NDL_OPENSEARCH] of NDL_PROBES) {
     if (lines.length) await new Promise((r) => setTimeout(r, 1500)); // 続けざまに問い合わせない
     try {
-      const r = await fetch(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${CHECK_ISBN}&dpid=iss-ndl-opac&cnt=5`, { headers, cache: 'no-store', signal: AbortSignal.timeout(20_000) });
-      const body = (await r.text()).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+      const r = await fetch(url, { headers, cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+      const text = await r.text(), found = text.includes('539.091');
+      const body = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
       // 失敗のときは、どこが断っているかの手がかりも出す
-      lines.push(r.ok ? `${name}: 取得できました` : `${name}: HTTP ${r.status}(server: ${r.headers.get('server') ?? '-'} / retry-after: ${r.headers.get('retry-after') ?? '-'})${body}`);
+      lines.push(r.ok ? `${name}: 応答あり(HTTP 200。分類番号は${found ? '含まれています' : `見つかりません: ${body}`})` : `${name}: HTTP ${r.status}(server: ${r.headers.get('server') ?? '-'} / retry-after: ${r.headers.get('retry-after') ?? '-'})${body}`);
     } catch (e) { lines.push(`${name}: ${(e as Error).name === 'TimeoutError' ? '時間切れ' : '接続失敗'}`); }
   }
   return c.json({ ok: true, result: '\n' + lines.join('\n') });
