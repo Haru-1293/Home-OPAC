@@ -300,7 +300,7 @@ admin.get('/admin/catalog', async (c) => {
     <Page><h1 class="pt">書籍一覧</h1><p class="hrow"><a href="/admin">← 管理機能</a><a href="/admin/register">本の登録</a></p>
       <form method="get" class="hrow" style="margin:0 0 12px"><input type="hidden" name="sort" value={sort} /><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
       {noNdc > 0 && <div class="box sans" id="ndcFill"><p style="margin:0 0 8px">分類番号(NDC)・読み・価格のどれかがない本が{noNdc}冊あります。</p>
-        <button type="button" class="secondary" id="ndcGo" data-total={noNdc}>まとめて取得</button> <a href="/admin/ndl-check" style="text-decoration:underline">国立国会図書館への接続を確認</a>
+        <button type="button" class="secondary" id="ndcGo" data-total={noNdc}>まとめて取得</button>
         <p class="muted" id="ndcMsg" role="status" style="margin:8px 0 0;font-size:13px"></p><ul class="muted" id="ndcNg" style="font-size:12px;margin:4px 0 0"></ul></div>}
       <p class="meta">{total}件</p>
       <nav class="sortbar" aria-label="並べ替え">{sorts.map(([v, l]) => <a href={link(v)} aria-current={sort === v ? 'true' : undefined}>{l}</a>)}</nav>
@@ -730,49 +730,6 @@ admin.post('/admin/books/:id/delete', async (c) => {
   if (!r.ok) return go(c, '/admin/books/' + id, undefined, r.error);
   await audit(c.env.DB, c.get('user'), 'manifestation_delete', id, { title: r.title });
   return go(c, '/admin/catalog', `「${r.title}」の登録を削除しました`);
-});
-
-// ================= 国立国会図書館への接続確認 =================
-// サーバー(Workers)からは断られても、管理者のブラウザからなら取得できるかを確かめる
-const CHECK_ISBN = '9784140887028';
-admin.get('/admin/ndl-check', (c) => AL(c, '接続確認', (
-  <Page narrow><h1 class="pt">国立国会図書館への接続確認</h1><p class="sans"><a href="/admin/catalog" style="text-decoration:underline">← 書籍一覧</a></p>
-    <div class="box sans"><p style="margin-top:0">同じ本(ISBN {CHECK_ISBN})を、サーバーからはAPIの種類と名乗り方を変えて7回、この端末からは1回問い合わせます。30秒ほどかかります。</p>
-      <button type="button" class="primary" id="ndlCheckGo" data-isbn={CHECK_ISBN}>確認する</button>
-      <p id="ndlServer" role="status" style="white-space:pre-line;overflow-wrap:anywhere"></p><p id="ndlBrowser" role="status"></p></div></Page>), ['/ndlcheck.js']));
-// 名乗り方(User-Agentなど)で結果が変わるかを調べる。ブラウザを装う値は使わない
-const NDL_API = 'https://ndlsearch.ndl.go.jp/api/';
-const NDL_OPENSEARCH = `${NDL_API}opensearch?isbn=${CHECK_ISBN}&dpid=iss-ndl-opac&cnt=5`;
-const NDL_SRU = `${NDL_API}sru?operation=searchRetrieve&version=1.2&recordSchema=dcndl&recordPacking=xml&onlyBib=true&maximumRecords=5&query=${encodeURIComponent(`isbn="${CHECK_ISBN}" AND dpid="iss-ndl-opac"`)}`;
-const NDL_UA = { 'user-agent': 'Home-OPAC/1.0 (+https://github.com/Haru-1293/Home-OPAC)' };
-const NDL_PROBES: [string, Record<string, string>, string?][] = [
-  ['今の名乗り', { 'user-agent': 'MyLibraryOPAC/1.0 (personal library; contact: owner)', accept: '*/*' }],
-  ['連絡先URL付きの名乗り', { 'user-agent': 'Home-OPAC/1.0 (+https://github.com/Haru-1293/Home-OPAC)', accept: 'application/rss+xml, application/xml;q=0.9', 'accept-language': 'ja' }],
-  ['名乗りなし', {}],
-  ['SRU(連絡先URL付きの名乗り)', NDL_UA, NDL_SRU],
-  ['SRU(名乗りなし)', {}, NDL_SRU],
-];
-admin.post('/admin/api/ndl-check', async (c) => {
-  const lines: string[] = [];
-  // この端末のUser-Agentを引き継ぐ。中継していることが分かるよう、アプリ名も添える
-  const passed = { 'user-agent': `${(c.req.header('user-agent') ?? '').slice(0, 300)} ${NDL_UA['user-agent']}`.trim(), 'accept-language': c.req.header('accept-language') ?? 'ja' };
-  const probes: typeof NDL_PROBES = [...NDL_PROBES, ['端末のUser-Agentを引き継ぐ(OpenSearch)', passed], ['端末のUser-Agentを引き継ぐ(SRU)', passed, NDL_SRU]];
-  for (const [name, headers, url = NDL_OPENSEARCH] of probes) {
-    if (lines.length) await new Promise((r) => setTimeout(r, 1500)); // 続けざまに問い合わせない
-    try {
-      const r = await fetch(url, { headers, cache: 'no-store', signal: AbortSignal.timeout(20_000) });
-      const text = await r.text(), found = text.includes('539.091');
-      const body = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
-      // 失敗のときは、どこが断っているかの手がかりも出す
-      lines.push(r.ok ? `${name}: 応答あり(HTTP 200。分類番号は${found ? '含まれています' : `見つかりません: ${body}`})` : `${name}: HTTP ${r.status}(server: ${r.headers.get('server') ?? '-'} / retry-after: ${r.headers.get('retry-after') ?? '-'})${body}`);
-    } catch (e) { lines.push(`${name}: ${(e as Error).name === 'TimeoutError' ? '時間切れ' : '接続失敗'}`); }
-  }
-  // このサーバーがどこから問い合わせているか
-  try {
-    const t = await (await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(5_000) })).text();
-    lines.unshift(`サーバーの場所: ${/^loc=(.*)$/m.exec(t)?.[1] ?? '?'} / ${/^colo=(.*)$/m.exec(t)?.[1] ?? '?'}`);
-  } catch { /* 表示できなくても確認は続ける */ }
-  return c.json({ ok: true, result: '\n' + lines.join('\n') });
 });
 
 // ================= バックアップ =================

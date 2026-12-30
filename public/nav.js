@@ -9,7 +9,7 @@
   if (!window.fetch || !window.DOMParser || !history.pushState) return;
   const KEEP = /^\/(nav|app|scanner|jsQR|zxing)\.js$|^\/vendor\//;
   // 普通のページ移動にする行き先(ログインの出入り、外部へ移る認可、ファイル、印刷用の画面)
-  const FULL = /^\/(auth|login|logout|cover|logo|icons|vendor)(\/|$)|^\/admin\/(backup|ndl-check|mail\/oauth|bookmarks\/print)|^\/catalog\/export|\.(tsv|csv|json|png|svg|webmanifest)$/;
+  const FULL = /^\/(auth|login|logout|cover|logo|icons|vendor)(\/|$)|^\/admin\/(backup|mail\/oauth|bookmarks\/print)|^\/catalog\/export|\.(tsv|csv|json|png|svg|webmanifest)$/;
   const REGIONS = ['header.site', 'main#top', 'footer.site', 'nav.tabbar'];
   const loaded = new Set([...document.querySelectorAll('script[src]')].map((s) => s.getAttribute('src')));
   let shown = location.pathname + location.search, seq = 0, aborter = null, posting = false;
