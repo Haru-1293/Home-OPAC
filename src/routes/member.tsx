@@ -27,7 +27,7 @@ member.get('/my-library', async (c) => {
   const loans = (await db.prepare(`SELECT i.control_number,m.title,m.id mid,l.due_date,l.renewals FROM loans l JOIN items i ON i.id=l.item_id LEFT JOIN manifestations m ON m.id=i.manifestation_id WHERE l.user_id=? AND l.returned_at IS NULL ORDER BY l.due_date`).bind(u.id).all<any>()).results;
   const resv = (await db.prepare(`SELECT r.id,r.status,m.title,m.id mid,(SELECT COUNT(*) FROM reservations x WHERE x.manifestation_id=r.manifestation_id AND x.status IN ('waiting','ready') AND x.created_at<=r.created_at AND x.id<>r.id) ahead FROM reservations r JOIN manifestations m ON m.id=r.manifestation_id WHERE r.user_id=? AND r.status IN ('waiting','ready') ORDER BY r.created_at`).bind(u.id).all<any>()).results;
   const wish = (await db.prepare(`SELECT w.id,w.memo,w.priority,m.id mid,m.title,m.authors,m.isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') owned FROM wishlist w JOIN manifestations m ON m.id=w.manifestation_id WHERE w.user_id=? ORDER BY w.priority, w.created_at DESC`).bind(u.id).all<any>()).results;
-  const reqs = (await db.prepare('SELECT id,title,authors,memo,status,reply,created_at FROM purchase_requests WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT 50').bind(u.id).all<any>()).results;
+  const reqs = (await db.prepare('SELECT id,title,authors,price,memo,status,reply,created_at FROM purchase_requests WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT 50').bind(u.id).all<any>()).results;
   const ids = (await db.prepare('SELECT id,provider,email,created_at FROM identities WHERE user_id=? ORDER BY created_at').bind(u.id).all<any>()).results;
   const pks = (await db.prepare('SELECT id,name,device_type,backed_up,created_at,last_used_at FROM passkeys WHERE user_id=? ORDER BY created_at').bind(u.id).all<any>()).results;
   const sess = (await db.prepare("SELECT id_hash,created_at,user_agent FROM sessions WHERE user_id=? AND expires_at>datetime('now') ORDER BY created_at DESC").bind(u.id).all<any>()).results;
@@ -84,7 +84,7 @@ member.get('/my-library', async (c) => {
         <div><button class="primary" type="submit">リクエストする</button></div></form>
       {reqs.map((r) => <div class="box sans reqcard">
         <p class="reqtitle"><span class={`badge${r.status === 'declined' ? ' gray' : r.status === 'planned' ? ' loan' : ''}`}>{REQUEST_STATUS[r.status as RequestStatus]}</span> <strong>{r.title}</strong></p>
-        <p class="muted">{[r.authors, fmtDate(r.created_at)].filter(Boolean).join(' / ')}</p>
+        <p class="muted">{[r.authors, r.price ? `${r.price.toLocaleString('ja-JP')}円(本体)` : '', fmtDate(r.created_at)].filter(Boolean).join(' / ')}</p>
         {r.memo && <p>{r.memo}</p>}
         {r.reply && <p>管理者から: {r.reply}</p>}
         <form method="post" action={`/my-library/requests/${r.id}/delete`} data-confirm="このリクエストを削除します。よろしいですか?"><Csrf token={csrf} /><button class="danger small" type="submit">{r.status === 'pending' || r.status === 'planned' ? '取り消す' : '削除'}</button></form>

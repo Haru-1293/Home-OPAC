@@ -106,6 +106,7 @@ dialog.dlg::backdrop{background:#10233799}
 .refetch{display:flex;gap:10px;align-items:flex-start;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
 .refetch input[type=checkbox]{width:auto;flex:none;margin-top:4px}
 .refetch>span{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+.desc{white-space:pre-line;overflow-wrap:anywhere;max-width:44em;line-height:1.8}
 .checkline{display:flex;align-items:center;gap:8px}
 .checkline input,.userpick input[type=checkbox]{width:auto;flex:none}
 .userpick{border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:0}

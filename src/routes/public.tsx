@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppEnv } from '../env';
-import { Layout, Page, Csrf, statusBadge, clip } from '../views/layout';
+import { Layout, Page, Csrf, statusBadge } from '../views/layout';
 import { enabledProviders, startOidc, finishOidc, resolveLogin, createSession, linkIdentity, AuthError, safeReturn, destroySession, SESSION_TTL_MS, STATE_TTL_MS, baseUrl, type ProviderId, type StartOpts } from '../lib/auth';
 import { sha256Hex, fromB64url } from '../lib/crypto';
 import { getSetting, getSettingInt, audit, likeEscape, jstDate } from '../lib/db';
@@ -130,10 +130,11 @@ pub.get('/books/:id', async (c) => {
           <h1 class="pt" style="margin-top:0">{m.title}{m.subtitle ? <small class="muted"> — {m.subtitle}</small> : null}</h1>
           {user?.role === 'admin' && <div class="hrow sans noprint">{m.isbn13 && <form method="post" action={`/admin/books/${m.id}/refetch`}><Csrf token={c.get('csrf')} /><button class="secondary small" type="submit">書誌情報を再取得</button></form>}<a class="secondary small" href={`/admin/books/${m.id}`}>書誌を編集</a></div>}
           <table class="t"><tbody>
-            {row('著者', m.authors ? splitAuthors(m.authors).map((a, i) => <>{i > 0 && '、'}<a href={`/catalog?f=author&q=${encodeURIComponent(a.term)}`}>{a.label}</a></>) : null)}{row('出版社', m.publisher ? <a href={`/catalog?f=publisher&q=${encodeURIComponent(m.publisher)}`}>{m.publisher}</a> : null)}{row('出版日', m.pub_date)}{row('ISBN', m.isbn13)}{row('雑誌JAN', m.jan)}{row('シリーズ', m.series)}{row('分類(NDC)', m.ndc ? (ndcPath(m.ndc).length ? <NdcTrail code={m.ndc} /> : m.ndc) : null)}{row('件名', m.subjects)}{row('内容', clip(m.description, 400))}
+            {row('著者', m.authors ? splitAuthors(m.authors).map((a, i) => <>{i > 0 && '、'}<a href={`/catalog?f=author&q=${encodeURIComponent(a.term)}`}>{a.label}</a></>) : null)}{row('出版社', m.publisher ? <a href={`/catalog?f=publisher&q=${encodeURIComponent(m.publisher)}`}>{m.publisher}</a> : null)}{row('出版日', m.pub_date)}{row('ISBN', m.isbn13)}{row('雑誌JAN', m.jan)}{row('シリーズ', m.series)}{row('分類(NDC)', m.ndc ? (ndcPath(m.ndc).length ? <NdcTrail code={m.ndc} /> : m.ndc) : null)}{row('件名', m.subjects)}
           </tbody></table>
         </div>
       </div>
+      {m.description && <><h2 class="section-title">内容紹介</h2><p class="sans desc">{m.description}</p></>}
       <h2 class="section-title">所蔵と所在</h2>
       <div class="tablewrap"><table class="t holdings"><thead><tr><th>管理番号</th><th>所蔵場所</th><th>状態</th><th>返却予定</th></tr></thead><tbody>
         {items.map((i) => {

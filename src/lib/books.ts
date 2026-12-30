@@ -1,7 +1,7 @@
 import { normalizeIsbn } from './isbn';
 
 export interface BiblioData {
-  isbn13: string; title: string; titleKana?: string; subtitle?: string; authors: string; publisher: string;
+  isbn13: string; title: string; titleKana?: string; subtitle?: string; authors: string; authorsKana?: string; publisher: string; price?: number;
   pubDate?: string; series?: string; ndc?: string; subjects?: string; description?: string; coverUrl?: string; source: string;
 }
 const UA = 'MyLibraryOPAC/1.0 (personal library; contact: owner)';
@@ -31,16 +31,36 @@ async function fetchOpenBD(isbns: string[], report: string[]): Promise<OpenBdEnt
   if (!t) return [];
   try { const j = JSON.parse(t); return Array.isArray(j) ? j : []; } catch { return []; }
 }
+/** 出版日の書き方を YYYY-MM-DD / YYYY-MM にそろえる(202307、2023.7 など)。それ以外はそのまま */
+function isoDate(v: string): string {
+  const m = /^(\d{4})(\d{2})(\d{2})?$/.exec(v) ?? /^(\d{4})\.(\d{1,2})(?:\.(\d{1,2}))?$/.exec(v);
+  return m ? [m[1], m[2], m[3]].filter(Boolean).map((x) => x!.padStart(2, '0')).join('-') : v;
+}
+/** ONIX の叢書の番号 */
+function collectionNumbers(onix: any): string[] {
+  const d = onix?.DescriptiveDetail;
+  return [d?.Collection].flat().flatMap((c: any) => [c?.TitleDetail].flat()).flatMap((t: any) => [t?.TitleElement].flat()).map((e: any) => String(e?.PartNumber ?? '')).filter(Boolean);
+}
 function parseOpenBD(entry: OpenBdEntry | undefined): Partial<BiblioData> | null {
   try {
     const s = entry?.summary; if (!s) return null;
-    const d: Partial<BiblioData> = { title: [s.title, s.volume].filter(Boolean).join(' ').trim(), authors: (s.author || '').trim(), publisher: s.publisher || '', series: s.series || undefined, coverUrl: s.cover || undefined, source: 'openBD' };
-    const pd = s.pubdate; if (pd) d.pubDate = /^\d{8}$/.test(pd) ? `${pd.slice(0, 4)}-${pd.slice(4, 6)}-${pd.slice(6)}` : pd;
+    // summary.volume には、本の巻数ではなく叢書の番号(新書の702など)が入ることがある。その場合は書名に付けず、シリーズに入れる
+    const labelNo = !!s.volume && /新書|文庫|ブックス|選書|叢書|ライブラリ|ブルーバックス/.test(s.series || '') && collectionNumbers(entry!.onix).includes(String(s.volume));
+    const d: Partial<BiblioData> = { title: [s.title, labelNo ? '' : s.volume].filter(Boolean).join(' ').trim(), authors: (s.author || '').trim(), publisher: s.publisher || '', series: (labelNo ? `${s.series} ; ${s.volume}` : s.series) || undefined, coverUrl: s.cover || undefined, source: 'openBD' };
+    if (s.pubdate) d.pubDate = isoDate(s.pubdate);
+    try {
+      const kana = [entry!.onix?.DescriptiveDetail?.Contributor].flat().map((p: any) => p?.PersonName?.collationkey).filter(Boolean).join('; '); if (kana) d.authorsKana = kana;
+      const yen = [entry!.onix?.ProductSupply?.SupplyDetail?.Price].flat().find((p: any) => p && (p.CurrencyCode ?? 'JPY') === 'JPY' && Number(p.PriceAmount) > 0); if (yen) d.price = Math.round(Number((yen as any).PriceAmount)); } catch { /* 任意項目 */ }
     try { const x = entry!.onix; d.titleKana = x?.DescriptiveDetail?.TitleDetail?.TitleElement?.TitleText?.collationkey || undefined;
       const text = x?.CollateralDetail?.TextContent?.[0]?.Text; if (text) d.description = String(text).slice(0, 2000);
       const subj = x?.DescriptiveDetail?.Subject; const ndc = Array.isArray(subj) ? subj.find((q: any) => q.SubjectSchemeIdentifier === '40' /* NDC。78はCコードなので使わない */) : null; if (ndc?.SubjectCode) d.ndc = ndc.SubjectCode; } catch { /* 任意項目 */ }
     return d;
   } catch { return null; }
+}
+/** openBD だけをまとめて調べる(後からの補完用。通信は1回) */
+export async function fromOpenBDs(isbns: string[], report: string[] = []): Promise<(Partial<BiblioData> | null)[]> {
+  const list = await fetchOpenBD(isbns, report);
+  return isbns.map((_, i) => parseOpenBD(list[i]));
 }
 export async function fromOpenBD(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
   return parseOpenBD((await fetchOpenBD([isbn], report))[0]);
@@ -53,19 +73,23 @@ function pickNdc(item: string): string | undefined {
   }
   return tagAll(item, 'dc:subject').find((x) => /^\d{3}(\.\d+)?$/.test(x));
 }
+/** 国立国会図書館サーチは応答に時間がかかることがあるので、他より長く待つ */
+const NDL_TIMEOUT_MS = 25_000;
 /**
  * 国立国会図書館サーチ OpenSearch。出典: 国立国会図書館サーチ
  * 対象は国立国会図書館の蔵書データ(iss-ndl-opac。CC BYで利用申請が不要)に絞る。
  * 同じISBNに複数の書誌があるときは、分類番号を持つものを使う
  */
 export async function fromNdl(isbn: string, report: string[] = []): Promise<Partial<BiblioData> | null> {
-  const t = await fetchText(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}&dpid=iss-ndl-opac&cnt=5`, '国立国会図書館', report);
+  const t = await fetchText(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}&dpid=iss-ndl-opac&cnt=5`, '国立国会図書館', report, {}, NDL_TIMEOUT_MS);
   if (!t) return null;
   const items = [...t.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]!).filter((x) => tagAll(x, 'dc:title')[0]);
   const item = items.find((x) => pickNdc(x)) ?? items[0]; if (!item) return null;
   const issued = tagAll(item, 'dcterms:issued')[0];
-  return { title: tagAll(item, 'dc:title')[0]!, titleKana: tagAll(item, 'dcndl:titleTranscription')[0], authors: tagAll(item, 'dc:creator').join('; '), publisher: tagAll(item, 'dc:publisher')[0] || '',
-    pubDate: issued, series: tagAll(item, 'dcndl:seriesTitle')[0], subjects: tagAll(item, 'dc:subject').filter((x) => !/^NDC|^[0-9.]+$/.test(x)).slice(0, 10).join('; ') || undefined,
+  return { title: tagAll(item, 'dc:title')[0]!, titleKana: tagAll(item, 'dcndl:titleTranscription')[0], authors: tagAll(item, 'dc:creator').join('; '), authorsKana: tagAll(item, 'dcndl:creatorTranscription').join('; ') || undefined, publisher: tagAll(item, 'dc:publisher')[0] || '',
+    price: Number(/^([0-9,]+)\s*円/.exec(tagAll(item, 'dcndl:price')[0] ?? '')?.[1]?.replace(/,/g, '')) || undefined,
+    pubDate: issued && isoDate(issued), series: tagAll(item, 'dcndl:seriesTitle')[0], // 件名は xsi:type のないもの(付いているのは NDC や NDLC などの分類記号)
+    subjects: tagAll(item.replace(/<dc:subject\s[^>]*>[\s\S]*?<\/dc:subject>/g, ''), 'dc:subject').filter((x) => !/^NDC|^[0-9.]+$/.test(x)).slice(0, 10).join('; ') || undefined,
     ndc: pickNdc(item), source: '国立国会図書館サーチ' };
 }
 /** Google Books */
@@ -85,7 +109,7 @@ function mergeSources(isbn: string, rs: Source[], report: string[]): BiblioData 
   const found = rs.filter((x): x is Partial<BiblioData> => !!x && !!x.title);
   if (!found.length) { console.warn('書誌を取得できません', isbn, report.join(' / ')); return null; }
   const pick = <K extends keyof BiblioData>(k: K) => found.map((f) => f[k]).find((v) => v !== undefined && v !== '') as BiblioData[K] | undefined;
-  return { isbn13: isbn, title: pick('title')!, titleKana: pick('titleKana'), subtitle: pick('subtitle'), authors: pick('authors') || '', publisher: pick('publisher') || '', pubDate: pick('pubDate'),
+  return { isbn13: isbn, title: pick('title')!, titleKana: pick('titleKana'), subtitle: pick('subtitle'), authors: pick('authors') || '', authorsKana: pick('authorsKana'), price: pick('price'), publisher: pick('publisher') || '', pubDate: pick('pubDate'),
     series: pick('series'), ndc: pick('ndc'), subjects: pick('subjects'), description: pick('description'), coverUrl: pick('coverUrl'), source: [...new Set(found.map((f) => f.source))].join(' + ') };
 }
 async function askSource(name: string, report: string[], from: (r: string[]) => Promise<Source>): Promise<Source> {

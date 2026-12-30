@@ -17,6 +17,14 @@ export function parseQuery(url: URL): Q {
 const squash = (s: string) => s.replace(/[\s　,，]/g, '');
 const col = (c: string) => `lower(replace(replace(replace(replace(COALESCE(${c},''),' ',''),'　',''),',',''),'，',''))`;
 
+// かなは、入力がひらがなでもカタカナでも見つかるようにする(読みはカタカナで入っていることが多い)
+export const kanaVariants = (v: string) => { const n = v.normalize('NFKC'); return [...new Set([v, n.replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60)), n.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))])]; };
+/** いずれかの列に v(かなの違いは無視)を含む条件。D1の引数は100個までなので、列はつないで1つの引数で調べる */
+export function matchAny(cols: string[], v: string, binds: (string | number)[]): string {
+  const all = col(cols.map((c) => `COALESCE(${c},'')`).join('||char(10)||'));
+  return '(' + kanaVariants(squash(v)).map((x) => { binds.push(x); return `instr(${all}, lower(?))>0`; }).join(' OR ') + ')';
+}
+
 // 出版日は「2026-01」「2026.1」「[2026]」などが混在するので、年月日の数値にして並べる
 const D = "replace(replace(replace(replace(replace(COALESCE(m.pub_date,''),'[',''),']',''),'c',''),'.','-'),'/','-')";
 const PUB_KEY = `(CAST(substr(${D},1,4) AS INTEGER)*10000
@@ -37,7 +45,8 @@ export const orderBy = (sort: string) => (ORDERS[sort] ?? ORDERS.new) + ', m.id'
 export function buildSearch(q: Q): { where: string; binds: (string | number)[]; order: string } {
   const conds: string[] = ["EXISTS (SELECT 1 FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn')"];
   const binds: (string | number)[] = [];
-  const anyOf = (cols: string[], v: string) => { for (let i = 0; i < cols.length; i++) binds.push(squash(v)); return '(' + cols.map((c) => `instr(${col(c)}, lower(?))>0`).join(' OR ') + ')'; };
+  const anyOf = (cols: string[], v: string) => matchAny(cols, v, binds);
+  const authorCols = ['m.authors', 'm.authors_kana'];
   const titleCols = ['m.title', 'm.title_kana', 'm.subtitle'];
   const byIsbn = (v: string) => { const n = normalizeIsbn(v); if (n) { binds.push(n); return 'm.isbn13=?'; } return anyOf(['m.isbn13', 'm.jan'], v.replace(/-/g, '')); };
   const groups: string[] = [];
@@ -45,7 +54,7 @@ export function buildSearch(q: Q): { where: string; binds: (string | number)[]; 
   const only = (cond: (v: string) => string) => { if (squash(keyword)) groups.push(cond(keyword)); keyword = ''; };
   // 検索タブ(f)で項目が選ばれていれば、キーワードはその項目だけを探す
   if (q.f === 'title') only((v) => anyOf(titleCols, v));
-  else if (q.f === 'author') only((v) => anyOf(['m.authors'], v));
+  else if (q.f === 'author') only((v) => anyOf(authorCols, v));
   else if (q.f === 'publisher') only((v) => anyOf(['m.publisher'], v));
   else if (q.f === 'isbn') only(byIsbn);
   else if (q.f === 'ndc' && normalizeNdc(keyword)) { ndc = normalizeNdc(keyword); keyword = ''; }
@@ -53,14 +62,14 @@ export function buildSearch(q: Q): { where: string; binds: (string | number)[]; 
   if (terms.length) {
     const per = terms.map((t) => {
       const isbn = looksLikeIsbn(t) ? normalizeIsbn(t) : null;
-      const c = anyOf(['m.title', 'm.title_kana', 'm.authors', 'm.publisher', 'm.series', 'm.subjects', 'm.isbn13', 'm.jan'], t);
+      const c = anyOf(['m.title', 'm.title_kana', 'm.authors', 'm.authors_kana', 'm.publisher', 'm.series', 'm.subjects', 'm.isbn13', 'm.jan'], t);
       if (isbn) { binds.push(isbn); return `(${c} OR m.isbn13=?)`; }
       return c;
     });
     groups.push('(' + per.join(q.op === 'or' ? ' OR ' : ' AND ') + ')');
   }
   if (squash(q.title)) groups.push(anyOf(titleCols, q.title));
-  if (squash(q.author)) groups.push(anyOf(['m.authors'], q.author));
+  if (squash(q.author)) groups.push(anyOf(authorCols, q.author));
   if (squash(q.publisher)) groups.push(anyOf(['m.publisher'], q.publisher));
   if (q.isbn) groups.push(byIsbn(q.isbn));
   // プレースホルダと順番を合わせるため、キーワード群を先に、分類をその後に置く

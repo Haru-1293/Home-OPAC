@@ -11,7 +11,7 @@ import { PAGE_SIZE, Pager } from '../views/pager';
 import { formatControl, parseControl, controlDigits } from '../lib/control';
 import { code128Svg } from '../lib/code128';
 import { qrSvg } from '../lib/qr';
-import { fromNdl, lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup, isAllowedCoverUrl } from '../lib/books';
+import { fromNdl, lookupIsbn, lookupIsbns, LOOKUP_BATCH_MAX, type Lookup, isAllowedCoverUrl, fromOpenBDs } from '../lib/books';
 import { normalizeIsbn } from '../lib/isbn';
 import { parseMagazineJan, upsertMagazineIssue } from '../lib/magazine';
 import { uuid } from '../lib/crypto';
@@ -20,7 +20,7 @@ import { noticeAll } from '../lib/notices';
 import { upsertManifestation, allocateControlNumbers } from '../lib/catalog';
 import { activeShelves, setLocation } from '../lib/location';
 import { BulkMove, PickList, loadCopies } from '../views/bulkMove';
-import { SORTS, orderBy } from '../lib/search';
+import { SORTS, orderBy, matchAny } from '../lib/search';
 import { LocationSelect, LocationForm } from '../views/location';
 import { findItemByControl, shelfName } from '../lib/circulation';
 import { parseCsv } from '../lib/csv';
@@ -181,21 +181,25 @@ admin.post('/admin/catalog-relocate', async (c) => {
   return go(c, back, done ? `${done}冊の所蔵場所を「${r.label}」にしました` : undefined, ng.length ? ng.map((x) => `${x.control}: ${x.error}`).join('、') : undefined);
 });
 
-/** 分類番号がない本に、国立国会図書館から後から付ける。1回の呼び出しで NDC_STEP 冊を順に問い合わせる(public/ndcfill.js が繰り返し呼ぶ) */
+/** 分類番号・読み・価格がない本に、openBDと国立国会図書館から後から付ける。1回の呼び出しで NDC_STEP 冊(public/ndcfill.js が繰り返し呼ぶ) */
 const NDC_STEP = 5;
-const NO_NDC = "isbn13 IS NOT NULL AND COALESCE(ndc,'')=''";
+const NO_NDC = "isbn13 IS NOT NULL AND (COALESCE(ndc,'')='' OR authors_kana IS NULL OR price IS NULL)";
+const FILL = [['ndc', 'ndc', '分類番号'], ['title_kana', 'titleKana', '書名の読み'], ['authors_kana', 'authorsKana', '著者の読み'], ['price', 'price', '価格'], ['subjects', 'subjects', '件名'], ['description', 'description', '内容']] as const;
 admin.post('/admin/api/ndc-fill', async (c) => {
   const db = c.env.DB, f = await c.req.json<{ after?: string }>().catch(() => ({} as { after?: string }));
-  const rows = (await db.prepare(`SELECT id,isbn13,title FROM manifestations WHERE ${NO_NDC} AND id>? ORDER BY id LIMIT ?`).bind(String(f.after ?? ''), NDC_STEP).all<{ id: string; isbn13: string; title: string }>()).results;
-  const results: { title: string; ndc?: string; reason?: string; error?: boolean }[] = [];
-  for (const r of rows) {
+  const rows = (await db.prepare(`SELECT * FROM manifestations WHERE ${NO_NDC} AND id>? ORDER BY id LIMIT ?`).bind(String(f.after ?? ''), NDC_STEP).all<any>()).results;
+  const results: { title: string; added?: string; reason?: string; error?: boolean }[] = [];
+  const bd = rows.length ? await fromOpenBDs(rows.map((r) => r.isbn13)) : [];
+  for (const [i, r] of rows.entries()) {
     const report: string[] = [], d = await fromNdl(r.isbn13, report);
-    if (d?.ndc) {
-      await db.prepare("UPDATE manifestations SET ndc=?, title_kana=COALESCE(title_kana,?), subjects=COALESCE(subjects,?), updated_at=datetime('now') WHERE id=?").bind(d.ndc, d.titleKana ?? null, d.subjects ?? null, r.id).run();
-      results.push({ title: r.title, ndc: d.ndc });
-    } else results.push({ title: r.title, reason: report[0] ?? (d ? '国立国会図書館の書誌に分類番号がありません' : '国立国会図書館に該当する書誌がありません'), error: report.length > 0 });
+    const got = FILL.map(([col, key, label]) => ({ col, label, v: (r[col] ?? '') === '' ? (bd[i]?.[key] || d?.[key]) : undefined })).filter((x) => x.v);
+    if (got.length) {
+      await db.prepare(`UPDATE manifestations SET ${got.map((x) => `${x.col}=?`).join(',')}, updated_at=datetime('now') WHERE id=?`).bind(...got.map((x) => x.v!), r.id).run();
+      results.push({ title: r.title, added: got.map((x) => x.label).join('・') });
+    } else results.push({ title: r.title, reason: report[0] ?? (d ? '追加できる情報がありません' : '国立国会図書館に該当する書誌がありません'), error: report.length > 0 });
   }
-  if (results.some((x) => x.ndc)) await audit(db, c.get('user'), 'ndc_fill', undefined, { count: results.filter((x) => x.ndc).length });
+  const n = results.filter((x) => x.added).length;
+  if (n) await audit(db, c.get('user'), 'ndc_fill', undefined, { count: n });
   return c.json({ ok: true, results, next: rows.length === NDC_STEP ? rows[rows.length - 1]!.id : null });
 });
 
@@ -262,6 +266,7 @@ admin.get('/admin/register', async (c) => {
           <label class="f">書名(必須)<input type="text" name="title" required maxlength={300} /></label>
           <label class="f">書名のよみ<input type="text" name="title_kana" maxlength={300} /></label>
           <label class="f">著者<input type="text" name="authors" maxlength={300} /></label>
+          <label class="f">著者のよみ<input type="text" name="authors_kana" maxlength={300} /></label>
           <label class="f">出版社・発行元<input type="text" name="publisher" maxlength={200} /></label>
           <label class="f">出版日<input type="text" name="pub_date" maxlength={20} placeholder="2020-04" /></label>
           <label class="f">シリーズ<input type="text" name="series" maxlength={200} /></label>
@@ -285,9 +290,8 @@ admin.get('/admin/catalog', async (c) => {
   const order = sort === 'control' ? `${first} IS NULL, ${first}, m.id` : orderBy(sort);
   const link = (s: string, p = 1) => `/admin/catalog?q=${encodeURIComponent(q)}&sort=${s}&page=${p}`;
   // instr を使う(D1の LIKE はパターンが50バイトまで)
-  const cols = ['m.title', 'm.authors', 'm.isbn13', 'm.jan'];
-  const where = q ? 'WHERE (' + cols.map((x) => `instr(lower(COALESCE(${x},'')), lower(?))>0`).join(' OR ') + ')' : '';
-  const binds = q ? cols.map(() => q) : [];
+  const binds: (string | number)[] = [];
+  const where = q ? 'WHERE ' + matchAny(['m.title', 'm.title_kana', 'm.authors', 'm.authors_kana', 'm.isbn13', 'm.jan'], q, binds) : '';
   const total = (await c.env.DB.prepare(`SELECT COUNT(*) n FROM manifestations m ${where}`).bind(...binds).first<{ n: number }>())?.n ?? 0;
   const rows = (await c.env.DB.prepare(`SELECT m.id,m.title,m.authors,COALESCE(m.isbn13,m.jan) isbn13,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...binds, PAGE_SIZE, (page - 1) * PAGE_SIZE).all<any>()).results;
   const copies = await loadCopies(c.env.DB, rows.map((r) => r.id)), shelves = await activeShelves(c.env.DB);
@@ -295,8 +299,8 @@ admin.get('/admin/catalog', async (c) => {
   return AL(c, '書籍一覧', (
     <Page><h1 class="pt">書籍一覧</h1><p class="hrow"><a href="/admin">← 管理機能</a><a href="/admin/register">本の登録</a></p>
       <form method="get" class="hrow" style="margin:0 0 12px"><input type="hidden" name="sort" value={sort} /><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
-      {noNdc > 0 && <div class="box sans" id="ndcFill"><p style="margin:0 0 8px">分類番号(NDC)がない本が{noNdc}冊あります。</p>
-        <button type="button" class="secondary" id="ndcGo" data-total={noNdc}>国立国会図書館から取得</button>
+      {noNdc > 0 && <div class="box sans" id="ndcFill"><p style="margin:0 0 8px">分類番号(NDC)・読み・価格のどれかがない本が{noNdc}冊あります。</p>
+        <button type="button" class="secondary" id="ndcGo" data-total={noNdc}>まとめて取得</button>
         <p class="muted" id="ndcMsg" role="status" style="margin:8px 0 0;font-size:13px"></p><ul class="muted" id="ndcNg" style="font-size:12px;margin:4px 0 0"></ul></div>}
       <p class="meta">{total}件</p>
       <nav class="sortbar" aria-label="並べ替え">{sorts.map(([v, l]) => <a href={link(v)} aria-current={sort === v ? 'true' : undefined}>{l}</a>)}</nav>
@@ -393,8 +397,8 @@ admin.post('/admin/catalog/register-manual', async (c) => {
   const place = await checkPlace(db, s('control', 20), s('shelf_id', 64), s('tier', 3));
   if (!place.ok) return fail(place.error);
   const mid = uuid();
-  await db.prepare("INSERT INTO manifestations(id,title,title_kana,authors,publisher,pub_date,series,ndc,source) VALUES(?,?,?,?,?,?,?,?,'手入力')")
-    .bind(mid, title, s('title_kana', 300) || null, s('authors', 300), s('publisher', 200), s('pub_date', 20) || null, s('series', 200) || null, s('ndc', 20) || null).run();
+  await db.prepare("INSERT INTO manifestations(id,title,title_kana,authors,publisher,pub_date,series,ndc,authors_kana,source) VALUES(?,?,?,?,?,?,?,?,?,'手入力')")
+    .bind(mid, title, s('title_kana', 300) || null, s('authors', 300), s('publisher', 200), s('pub_date', 20) || null, s('series', 200) || null, s('ndc', 20) || null, s('authors_kana', 300) || null).run();
   const nums: string[] = [];
   for (let i = 0; i < count; i++) {
     const r = await registerItem(db, mid, place.control, place.shelfId, place.tier);
@@ -454,6 +458,8 @@ admin.get('/admin/books/:id', async (c) => {
           <label class="f">書名<input type="text" name="title" value={m.title} required /></label><label class="f">著者<input type="text" name="authors" value={m.authors} /></label>
           <label class="f">出版社<input type="text" name="publisher" value={m.publisher} /></label><label class="f">{m.jan ? '雑誌名(直すと次の号から反映)' : 'シリーズ'}<input type="text" name="series" value={m.series ?? ''} /></label>
           <label class="f">分類(NDC)<input type="text" name="ndc" value={m.ndc ?? ''} inputmode="decimal" placeholder="913.6" /></label><label class="f">件名<input type="text" name="subjects" value={m.subjects ?? ''} /></label>
+          <label class="f">書名のよみ<input type="text" name="title_kana" value={m.title_kana ?? ''} /></label><label class="f">著者のよみ<input type="text" name="authors_kana" value={m.authors_kana ?? ''} /></label>
+          <label class="f">内容<textarea name="description" rows={6} maxlength={2000}>{m.description ?? ''}</textarea></label>
           <NdcGuide />
           <div><button class="primary" type="submit">保存</button></div></form></div></div>
       <h2 class="section-title">所蔵冊子</h2>
@@ -470,6 +476,9 @@ admin.post('/admin/books/:id/update', async (c) => {
   const f = await c.req.parseBody(), id = c.req.param('id'); const t = String(f.title ?? '').trim(); if (!t) return go(c, '/admin/books/' + id, undefined, '書名は必須です');
   const s = (k: string) => String(f[k] ?? '').trim().slice(0, 500) || null;
   await c.env.DB.prepare("UPDATE manifestations SET title=?,authors=?,publisher=?,series=?,ndc=?,subjects=?,updated_at=datetime('now') WHERE id=?").bind(t.slice(0, 300), s('authors') ?? '', s('publisher') ?? '', s('series'), s('ndc'), s('subjects'), id).run();
+  // 読みと内容は、送られてきたときだけ変える
+  const extra = ([['title_kana', 500], ['authors_kana', 500], ['description', 2000]] as const).filter(([k]) => k in f);
+  if (extra.length) await c.env.DB.prepare(`UPDATE manifestations SET ${extra.map(([k]) => `${k}=?`).join(',')} WHERE id=?`).bind(...extra.map(([k, max]) => String(f[k]).trim().slice(0, max) || null), id).run();
   const jan = (await c.env.DB.prepare('SELECT jan FROM manifestations WHERE id=?').bind(id).first<{ jan: string | null }>())?.jan;
   const mag = jan ? parseMagazineJan(jan) : null;
   if (mag && s('series')) await c.env.DB.prepare('UPDATE magazines SET title=? WHERE code=?').bind(s('series'), mag.key).run();
@@ -481,7 +490,7 @@ admin.post('/admin/books/:id/cover-reset', async (c) => {
 });
 
 // 書誌情報の再取得: 外部に問い合わせて今の内容と並べ、選んだ項目だけを置き換える(手で直した内容を勝手に上書きしない)
-const REFETCH = [['title', 'title', '書名', 300], ['title_kana', 'titleKana', '書名(読み)', 300], ['subtitle', 'subtitle', '副書名', 300], ['authors', 'authors', '著者', 500], ['publisher', 'publisher', '出版社', 500],
+const REFETCH = [['title', 'title', '書名', 300], ['title_kana', 'titleKana', '書名(読み)', 300], ['subtitle', 'subtitle', '副書名', 300], ['authors', 'authors', '著者', 500], ['authors_kana', 'authorsKana', '著者(読み)', 500], ['price', 'price', '価格(本体・円)', 10], ['publisher', 'publisher', '出版社', 500],
   ['pub_date', 'pubDate', '出版日', 20], ['series', 'series', 'シリーズ', 500], ['ndc', 'ndc', '分類(NDC)', 20], ['subjects', 'subjects', '件名', 500], ['description', 'description', '内容', 2000], ['cover_url', 'coverUrl', '書影の取得先', 500]] as const;
 admin.post('/admin/books/:id/refetch', async (c) => {
   const id = c.req.param('id'), back = '/admin/books/' + id, csrf = c.get('csrf');

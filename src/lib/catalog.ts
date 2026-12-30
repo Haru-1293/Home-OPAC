@@ -5,14 +5,14 @@ import type { BiblioData } from './books';
 export async function upsertManifestation(db: D1Database, b: BiblioData): Promise<string> {
   const ex = await db.prepare('SELECT id FROM manifestations WHERE isbn13=?').bind(b.isbn13).first<{ id: string }>();
   if (ex) {
-    await db.prepare(`UPDATE manifestations SET title_kana=COALESCE(title_kana,?), subtitle=COALESCE(subtitle,?), series=COALESCE(series,?), ndc=COALESCE(ndc,?), subjects=COALESCE(subjects,?), description=COALESCE(description,?), cover_url=COALESCE(cover_url,?), updated_at=datetime('now') WHERE id=?`)
-      .bind(b.titleKana ?? null, b.subtitle ?? null, b.series ?? null, b.ndc ?? null, b.subjects ?? null, b.description ?? null, b.coverUrl ?? null, ex.id).run();
+    await db.prepare(`UPDATE manifestations SET title_kana=COALESCE(title_kana,?), subtitle=COALESCE(subtitle,?), series=COALESCE(series,?), ndc=COALESCE(ndc,?), subjects=COALESCE(subjects,?), description=COALESCE(description,?), cover_url=COALESCE(cover_url,?), authors_kana=COALESCE(authors_kana,?), price=COALESCE(price,?), updated_at=datetime('now') WHERE id=?`)
+      .bind(b.titleKana ?? null, b.subtitle ?? null, b.series ?? null, b.ndc ?? null, b.subjects ?? null, b.description ?? null, b.coverUrl ?? null, b.authorsKana ?? null, b.price ?? null, ex.id).run();
     return ex.id;
   }
   const id = uuid();
   try {
-    await db.prepare('INSERT INTO manifestations(id,isbn13,title,title_kana,subtitle,authors,publisher,pub_date,series,ndc,subjects,description,cover_url,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(id, b.isbn13, b.title, b.titleKana ?? null, b.subtitle ?? null, b.authors, b.publisher, b.pubDate ?? null, b.series ?? null, b.ndc ?? null, b.subjects ?? null, b.description ?? null, b.coverUrl ?? null, b.source).run();
+    await db.prepare('INSERT INTO manifestations(id,isbn13,title,title_kana,subtitle,authors,publisher,pub_date,series,ndc,subjects,description,cover_url,source,authors_kana,price) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(id, b.isbn13, b.title, b.titleKana ?? null, b.subtitle ?? null, b.authors, b.publisher, b.pubDate ?? null, b.series ?? null, b.ndc ?? null, b.subjects ?? null, b.description ?? null, b.coverUrl ?? null, b.source, b.authorsKana ?? null, b.price ?? null).run();
     return id;
   } catch {
     // 並行登録で一意制約に当たった場合は既存を使う

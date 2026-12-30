@@ -21,23 +21,24 @@ export async function createRequest(env: Bindings, userId: string, f: NewRequest
   if (raw && !mag && !isbn) return { ok: false, error: 'ISBNが正しくありません' };
   const jan = mag?.jan ?? null;
   let title = String(f.title ?? '').trim().slice(0, 300), authors = String(f.authors ?? '').trim().slice(0, 300);
+  let price: number | null = null;
   if (!raw && !title) return { ok: false, error: 'ISBNか書名を入力してください' };
   const open = await db.prepare("SELECT COUNT(*) n FROM purchase_requests WHERE user_id=? AND status IN ('pending','planned')").bind(userId).first<{ n: number }>();
   if ((open?.n ?? 0) >= OPEN_REQUEST_MAX) return { ok: false, error: `受付中のリクエストは${OPEN_REQUEST_MAX}件までです。不要なものを取り消してください` };
   if (isbn || jan) {
-    const m = await db.prepare(`SELECT m.title,m.authors,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m WHERE ${isbn ? 'm.isbn13' : 'm.jan'}=?`).bind(isbn ?? jan).first<{ title: string; authors: string; n: number }>();
+    const m = await db.prepare(`SELECT m.title,m.authors,m.price,(SELECT COUNT(*) FROM items i WHERE i.manifestation_id=m.id AND i.status<>'withdrawn') n FROM manifestations m WHERE ${isbn ? 'm.isbn13' : 'm.jan'}=?`).bind(isbn ?? jan).first<{ title: string; authors: string; price: number | null; n: number }>();
     if (m && m.n > 0) return { ok: false, error: `「${m.title}」は蔵書にあります。検索して予約してください` };
-    if (m) { title = m.title; authors = m.authors; }
+    if (m) { title = m.title; authors = m.authors; price = m.price; }
     else if (isbn) {
       const b = await lookupIsbn(isbn, [], env.GOOGLE_BOOKS_API_KEY);
-      if (b) { title = b.title; authors = b.authors; }
+      if (b) { title = b.title; authors = b.authors; price = b.price ?? null; }
     }
     if (!title) return { ok: false, error: '書誌情報を取得できませんでした。書名も入力してください' };
   }
   const id = uuid();
   try {
-    await db.prepare('INSERT INTO purchase_requests(id,user_id,isbn13,jan,title,authors,memo) VALUES(?,?,?,?,?,?,?)')
-      .bind(id, userId, isbn, jan, title, authors, String(f.memo ?? '').trim().slice(0, 200)).run();
+    await db.prepare('INSERT INTO purchase_requests(id,user_id,isbn13,jan,title,authors,memo,price) VALUES(?,?,?,?,?,?,?,?)')
+      .bind(id, userId, isbn, jan, title, authors, String(f.memo ?? '').trim().slice(0, 200), price).run();
   } catch { return { ok: false, error: `「${title}」はすでにリクエストしています` }; }
   return { ok: true, id, title };
 }

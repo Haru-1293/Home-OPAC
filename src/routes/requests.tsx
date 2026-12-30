@@ -46,6 +46,7 @@ requests.get('/admin/requests', requireAdmin, async (c) => {
       {rows.map((r) => <div class="box sans reqcard">
         <p class="reqtitle"><strong>{r.title}</strong></p>
         <p class="muted">{[r.authors, r.isbn13 ?? r.jan].filter(Boolean).join(' / ')}</p>
+        <p>価格: {r.price ? `${r.price.toLocaleString('ja-JP')}円(本体)` : '不明'}</p>
         <p class="muted">{r.display_name || '利用者'}さん・{fmtDate(r.created_at)}</p>
         {r.memo && <p>{r.memo}</p>}
         <form method="post" action={`/admin/requests/${r.id}`} class="reqform"><Csrf token={csrf} /><input type="hidden" name="back" value={f[0]} />
