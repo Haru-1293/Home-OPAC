@@ -737,7 +737,7 @@ admin.post('/admin/books/:id/delete', async (c) => {
 const CHECK_ISBN = '9784140887028';
 admin.get('/admin/ndl-check', (c) => AL(c, '接続確認', (
   <Page narrow><h1 class="pt">国立国会図書館への接続確認</h1><p class="sans"><a href="/admin/catalog" style="text-decoration:underline">← 書籍一覧</a></p>
-    <div class="box sans"><p style="margin-top:0">同じ本(ISBN {CHECK_ISBN})を、サーバーからはAPIの種類と名乗り方を変えて5回、この端末からは1回問い合わせます。20秒ほどかかります。</p>
+    <div class="box sans"><p style="margin-top:0">同じ本(ISBN {CHECK_ISBN})を、サーバーからはAPIの種類と名乗り方を変えて7回、この端末からは1回問い合わせます。30秒ほどかかります。</p>
       <button type="button" class="primary" id="ndlCheckGo" data-isbn={CHECK_ISBN}>確認する</button>
       <p id="ndlServer" role="status" style="white-space:pre-line;overflow-wrap:anywhere"></p><p id="ndlBrowser" role="status"></p></div></Page>), ['/ndlcheck.js']));
 // 名乗り方(User-Agentなど)で結果が変わるかを調べる。ブラウザを装う値は使わない
@@ -754,7 +754,10 @@ const NDL_PROBES: [string, Record<string, string>, string?][] = [
 ];
 admin.post('/admin/api/ndl-check', async (c) => {
   const lines: string[] = [];
-  for (const [name, headers, url = NDL_OPENSEARCH] of NDL_PROBES) {
+  // この端末のUser-Agentを引き継ぐ。中継していることが分かるよう、アプリ名も添える
+  const passed = { 'user-agent': `${(c.req.header('user-agent') ?? '').slice(0, 300)} ${NDL_UA['user-agent']}`.trim(), 'accept-language': c.req.header('accept-language') ?? 'ja' };
+  const probes: typeof NDL_PROBES = [...NDL_PROBES, ['端末のUser-Agentを引き継ぐ(OpenSearch)', passed], ['端末のUser-Agentを引き継ぐ(SRU)', passed, NDL_SRU]];
+  for (const [name, headers, url = NDL_OPENSEARCH] of probes) {
     if (lines.length) await new Promise((r) => setTimeout(r, 1500)); // 続けざまに問い合わせない
     try {
       const r = await fetch(url, { headers, cache: 'no-store', signal: AbortSignal.timeout(20_000) });
