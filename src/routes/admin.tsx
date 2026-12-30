@@ -300,7 +300,7 @@ admin.get('/admin/catalog', async (c) => {
     <Page><h1 class="pt">書籍一覧</h1><p class="hrow"><a href="/admin">← 管理機能</a><a href="/admin/register">本の登録</a></p>
       <form method="get" class="hrow" style="margin:0 0 12px"><input type="hidden" name="sort" value={sort} /><input type="search" name="q" value={q} placeholder="書名・著者・ISBN" style="max-width:360px" /><button class="secondary" type="submit">絞り込み</button></form>
       {noNdc > 0 && <div class="box sans" id="ndcFill"><p style="margin:0 0 8px">分類番号(NDC)・読み・価格のどれかがない本が{noNdc}冊あります。</p>
-        <button type="button" class="secondary" id="ndcGo" data-total={noNdc}>まとめて取得</button>
+        <button type="button" class="secondary" id="ndcGo" data-total={noNdc}>まとめて取得</button> <a href="/admin/ndl-check" style="text-decoration:underline">国立国会図書館への接続を確認</a>
         <p class="muted" id="ndcMsg" role="status" style="margin:8px 0 0;font-size:13px"></p><ul class="muted" id="ndcNg" style="font-size:12px;margin:4px 0 0"></ul></div>}
       <p class="meta">{total}件</p>
       <nav class="sortbar" aria-label="並べ替え">{sorts.map(([v, l]) => <a href={link(v)} aria-current={sort === v ? 'true' : undefined}>{l}</a>)}</nav>
@@ -730,6 +730,19 @@ admin.post('/admin/books/:id/delete', async (c) => {
   if (!r.ok) return go(c, '/admin/books/' + id, undefined, r.error);
   await audit(c.env.DB, c.get('user'), 'manifestation_delete', id, { title: r.title });
   return go(c, '/admin/catalog', `「${r.title}」の登録を削除しました`);
+});
+
+// ================= 国立国会図書館への接続確認 =================
+// サーバー(Workers)からは断られても、管理者のブラウザからなら取得できるかを確かめる
+const CHECK_ISBN = '9784140887028';
+admin.get('/admin/ndl-check', (c) => AL(c, '接続確認', (
+  <Page narrow><h1 class="pt">国立国会図書館への接続確認</h1><p class="sans"><a href="/admin/catalog" style="text-decoration:underline">← 書籍一覧</a></p>
+    <div class="box sans"><p style="margin-top:0">サーバーとこの端末のそれぞれから、同じ本(ISBN {CHECK_ISBN})を1回ずつ問い合わせます。</p>
+      <button type="button" class="primary" id="ndlCheckGo" data-isbn={CHECK_ISBN}>確認する</button>
+      <p id="ndlServer" role="status"></p><p id="ndlBrowser" role="status"></p></div></Page>), ['/ndlcheck.js']));
+admin.post('/admin/api/ndl-check', async (c) => {
+  const report: string[] = [], d = await fromNdl(CHECK_ISBN, report);
+  return c.json({ ok: true, result: d ? `取得できました(分類番号 ${d.ndc ?? 'なし'})` : report[0] ?? '該当なし' });
 });
 
 // ================= バックアップ =================
