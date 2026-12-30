@@ -5,6 +5,9 @@
   const csrf = (document.querySelector('meta[name=csrf]') || {}).content || '';
   btn.addEventListener('click', async () => {
     btn.disabled = true; server.textContent = 'サーバーから: 確認中…'; browser.textContent = 'この端末から: 確認中…';
+    let blocked = false;
+    const onBlocked = (e) => { if (String(e.blockedURI).includes('ndlsearch')) blocked = true; };
+    document.addEventListener('securitypolicyviolation', onBlocked);
     const fromServer = fetch('/admin/api/ndl-check', { method: 'POST', headers: { 'x-csrf-token': csrf } })
       .then((r) => r.json()).then((j) => { server.textContent = `サーバーから: ${j.result}`; })
       .catch(() => { server.textContent = 'サーバーから: 確認できませんでした'; });
@@ -14,7 +17,11 @@
         const x = await r.text(), ndc = /dcndl:NDC(?:10|9|8)"[^>]*>\s*([0-9.]+)/.exec(x);
         browser.textContent = `この端末から: ${r.ok ? `取得できました(分類番号 ${ndc ? ndc[1] : 'なし'})` : `HTTP ${r.status}`}`;
       })
-      .catch(() => { browser.textContent = 'この端末から: 読み取れませんでした(ブラウザからの直接の読み取りが許可されていないか、接続に失敗しました)'; });
+      .catch(() => new Promise((done) => setTimeout(done, 100)).then(() => {
+        browser.textContent = blocked ? 'この端末から: このページの古い通信制限で止まりました。ページを再読み込みして、もう一度確認してください'
+          : 'この端末から: 読み取れませんでした(国立国会図書館が、ブラウザからの直接の読み取りを許可していないか、接続に失敗しました)';
+      }));
     await Promise.all([fromServer, fromBrowser]); btn.disabled = false;
+    document.removeEventListener('securitypolicyviolation', onBlocked);
   });
 })();
