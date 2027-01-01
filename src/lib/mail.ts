@@ -1,6 +1,8 @@
 import { connect } from 'cloudflare:sockets';
 import type { Bindings } from '../env';
 import { decryptJson, encryptJson, b64url } from './crypto';
+import { getSetting } from './db';
+import { textToFragment, wrapMail, type Frame } from './mailHtml';
 
 export interface Attachment { filename: string; contentType: string; data: Uint8Array; }
 export interface OutMail { bcc?: string[]; to: string[]; subject: string; text?: string; html?: string; attachments?: Attachment[]; from: string; fromName?: string; }
@@ -122,20 +124,15 @@ export async function sendGraph(s: Extract<MailSecret, { kind: 'microsoft' }>, m
   if (r.status !== 202 && !r.ok) throw new Error(`Microsoft送信エラー(${r.status}): ${(await r.text()).slice(0, 200)}`);
 }
 
-const escHtml = (s: string) => s.replace(/[&<>"]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[x]!));
-/** 本文(テキスト)をHTMLメールの体裁にする。スタイルはメールソフトのためにすべて要素に直接書く */
-export function textToHtml(text: string, subject: string, appName: string): string {
-  const body = escHtml(text.trim()).replace(/https?:\/\/[A-Za-z0-9\-._~:\/?#\[\]@!$'()*+,;=%]+(?:&amp;[A-Za-z0-9\-._~:\/?#\[\]@!$'()*+,;=%]*)*/g, (u) => `<a href="${u}" style="color:#1f4e79">${u}</a>`)
-    .split(/\n{2,}/).map((p) => `<p style="margin:0 0 16px">${p.replace(/\n/g, '<br>')}</p>`).join('');
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(subject)}</title></head>`
-    + `<body style="margin:0;padding:0;background:#f4f6f8;color:#1d2329;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Noto Sans JP',Meiryo,sans-serif">`
-    + `<div style="max-width:560px;margin:0 auto;padding:16px"><div style="background:#1f4e79;color:#ffffff;padding:14px 20px;border-radius:8px 8px 0 0;font-size:16px;font-weight:bold">${escHtml(appName)}</div>`
-    + `<div style="background:#ffffff;border:1px solid #dde3e9;border-top:0;border-radius:0 0 8px 8px;padding:20px;font-size:15px;line-height:1.8;overflow-wrap:anywhere">${body}</div></div></body></html>`;
-}
+/** 本文(テキスト)をHTMLメールにする */
+export const textToHtml = (text: string, subject: string, appName: string) => wrapMail(textToFragment(text), subject, { appName });
 
+export async function mailFrame(env: Bindings): Promise<Frame> {
+  return { appName: env.APP_NAME, footer: (await getSetting(env.DB, 'mail_footer')) || undefined, siteUrl: env.PUBLIC_BASE_URL?.replace(/\/$/, '') };
+}
 export async function deliver(env: Bindings, secretEnc: string, mail: OutMail): Promise<void> {
-  // すべてHTMLメール(テキスト版も添える)
-  const m = mail.html ? mail : { ...mail, html: textToHtml(mail.text ?? '', mail.subject, env.APP_NAME) };
+  // すべてHTMLメール(テキスト版も添える)。本文だけを持っておき、送るときに共通の枠(ヘッダー・フッター)に入れる
+  const m = /^\s*<(!doctype|html)/i.test(mail.html ?? '') ? mail : { ...mail, html: wrapMail(mail.html ?? textToFragment(mail.text ?? ''), mail.subject, await mailFrame(env)) };
   const s = await openSecret(env, secretEnc);
   if (s.kind === 'smtp') return sendSmtp(s, m);
   if (s.kind === 'gmail') return sendGmail(s, m);

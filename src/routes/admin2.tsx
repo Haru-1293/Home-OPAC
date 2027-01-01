@@ -12,6 +12,10 @@ import { generateCode, randomToken, sha256Hex, uuid, b64url, sha256B64url } from
 import { ADMIN_INVITE_TTL_MS, baseUrl, newCardId } from '../lib/auth';
 import { qrSvg } from '../lib/qr';
 import { sealSecret, sendLogged, retryMail, renderTemplate, type Attachment } from '../lib/mail';
+import { textToFragment } from '../lib/mailHtml';
+import { fillMail } from '../lib/mailTemplates';
+import { siteUrl } from '../lib/notify';
+import { BodyEditor, PreviewArea } from '../views/bodyEditor';
 import { hasMailAccount, queueMails, flushMailQueue, groupMails, sendNow } from '../lib/mailQueue';
 import { noticeStmt } from '../lib/notices';
 
@@ -259,7 +263,8 @@ admin2.get('/admin/mail', async (c) => {
   return AL(c, 'メール配信', (
     <Page><h1 class="pt">メール配信</h1><p class="sans"><a href="/admin" style="text-decoration:underline">← 管理機能</a></p>
       {accs.length === 0 && <div class="flash err" role="alert">送信アカウントがないため、メールは送られません(サイトの通知は届きます)。下のフォームから追加してください。</div>}
-      <p class="notice">自動で送るメール: 予約の順番が回ってきたとき、返却期限の3日前、期限超過(週1回)、購入リクエストの受付(管理者へ)と入荷。お知らせは<a href="/admin/news">お知らせの投稿</a>で配信できます。</p>
+      <p class="notice">自動で送るメール: 予約の順番が回ってきたとき、返却期限の3日前と期限超過(毎朝9時)、購入リクエストの受付(管理者へ)と入荷、下の「送信」で送った内容。お知らせは<a href="/admin/news">お知らせの投稿</a>で配信できます。</p>
+      <p class="sans"><a class="secondary small" href="/admin/mail/auto">自動メールの件名・本文・フッターを編集</a></p>
       <h2 class="section-title">送信アカウント</h2>
       <div class="tablewrap"><table class="t"><tbody>{accs.length === 0 && <tr><td class="muted">未設定です。下のフォームから追加してください。</td></tr>}
         {accs.map((a) => <tr><td>{a.label}{a.is_default ? <span class="badge">既定</span> : null}</td><td>{({ gmail: 'Gmail(OAuth)', microsoft: 'Microsoft(OAuth)', smtp: 'SMTP' } as any)[a.kind]}</td><td>{a.from_address}</td>
@@ -282,19 +287,19 @@ admin2.get('/admin/mail', async (c) => {
           <input type="search" id="pickSearch" placeholder="名前・メールで検索" aria-label="利用者を検索" autocomplete="off" />
           <ul>{users.map((x) => <li data-q={`${x.display_name} ${x.email ?? ''}`.toLowerCase()}><label><input type="checkbox" name="u" value={x.id} checked={x.id === picked} /><span>{x.display_name || '(名前なし)'}<small>{x.email || 'メール未登録(サイトの通知のみ)'}</small></span></label></li>)}</ul></fieldset>
         <label class="f">宛先アドレス(カンマ/改行区切り)<textarea name="to" rows={2}></textarea></label>
-        <label class="f">テンプレート<select name="tpl"><option value="">使用しない</option>{tpls.map((t) => <option value={t.id}>{t.name}</option>)}</select></label>
-        <label class="f">件名<input type="text" name="subject" maxlength={200} /></label><label class="f">本文(<code>{'{{name}}'}</code> で利用者名を差し込み。HTMLメールで届きます)<textarea name="body" rows={6}></textarea></label>
-        <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="html" value="1" style="width:auto" />本文をHTMLで書いた(チェックなしでも整形してHTMLメールにします)</label>
+        <label class="f">テンプレート<select name="tpl" id="tplPick"><option value="">使用しない</option>{tpls.map((t) => <option value={t.id} data-subject={t.subject} data-body={t.is_html ? t.body : textToFragment(t.body)}>{t.name}</option>)}</select></label>
+        <label class="f">件名<input type="text" name="subject" maxlength={200} /></label>
+        <div class="f">本文(<code>{'{{name}}'}</code> で利用者名を差し込み。ヘッダーとフッターは自動で付きます)<BodyEditor /></div>
+        <PreviewArea />
         <label class="f">添付ファイル(2MBまで)<input type="file" name="file" /></label><label class="f">送信アカウント<select name="account"><option value="">既定</option>{accs.map((a) => <option value={a.id}>{a.label}</option>)}</select></label>
         <p class="muted" style="font-size:12px;margin:0">同じ内容はBccで1通にまとめて送ります(受信者同士のアドレスは見えません)。<code>{'{{name}}'}</code>を使うと1人ずつになり、11人以上は順に送ります。{waiting > 0 && `現在の送信待ち: ${waiting}件`}</p>
-        <div><button class="primary" type="submit">送信</button></div></form></div>
-      <div class="box sans"><h2>テンプレート</h2><form method="post" action="/admin/mail/templates" class="stack" style="max-width:none"><Csrf token={csrf} /><label class="f">名前<input type="text" name="name" required /></label><label class="f">件名<input type="text" name="subject" required /></label><label class="f">本文<textarea name="body" rows={4} required></textarea></label>
-        <label class="f" style="grid-auto-flow:column;justify-content:start;align-items:center"><input type="checkbox" name="html" value="1" style="width:auto" />HTML</label><div><button class="primary" type="submit">保存</button></div></form>
-        {tpls.length > 0 && <ul class="list">{tpls.map((t) => <li><span>{t.name}<br /><span class="muted">{t.subject}</span></span><form method="post" action={`/admin/mail/templates/${t.id}/delete`}><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></li>)}</ul>}</div>
+        <div><button class="primary" type="submit">送信</button></div>
+        <div class="hrow"><input type="text" name="name" placeholder="テンプレート名" aria-label="テンプレート名" maxlength={60} style="max-width:240px" /><button class="secondary small" type="submit" formaction="/admin/mail/templates">この件名と本文をテンプレートに保存</button></div></form>
+        {tpls.length > 0 && <><h3>保存したテンプレート</h3><ul class="list">{tpls.map((t) => <li><span>{t.name}<br /><span class="muted">{t.subject}</span></span><form method="post" action={`/admin/mail/templates/${t.id}/delete`} data-confirm="テンプレートを削除します。"><Csrf token={csrf} /><button class="danger small" type="submit">削除</button></form></li>)}</ul></>}</div>
       <h2 class="section-title">送信履歴</h2>
       <div class="tablewrap"><table class="t"><thead><tr><th>日時(UTC)</th><th>宛先</th><th>件名</th><th>種別</th><th>状態</th><th>回数</th><th></th></tr></thead><tbody>{logs.map((l) => <tr><td>{l.created_at}</td><td>{l.to_address}</td><td>{l.subject}</td><td>{MAIL_KINDS[l.kind] ?? l.kind}</td><td>{l.status === 'sent' ? <span class="badge">送信済み</span> : l.status === 'failed' ? <span class="badge bad" title={l.error ?? ''}>失敗</span> : <span class="badge gray">待機</span>}{l.error && <div class="muted" style="font-size:11px">{String(l.error).slice(0, 100)}</div>}</td><td>{l.attempts}</td>
         <td>{l.status === 'failed' && <form method="post" action={`/admin/mail/log/${l.id}/retry`}><Csrf token={csrf} /><button class="secondary small" type="submit">再試行</button></form>}</td></tr>)}</tbody></table></div>
-    </Page>), ['/app.js', '/mailpick.js']);
+    </Page>), ['/app.js', '/mailpick.js', '/mailedit.js']);
 });
 admin2.post('/admin/mail/accounts/smtp', async (c) => {
   const f = await c.req.parseBody(), s = (k: string) => String(f[k] ?? '').trim();
@@ -340,13 +345,17 @@ admin2.post('/admin/mail/accounts/:id/test', async (c) => {
   const me = c.get('user')!; if (!me.email) return go(c, '/admin/mail', undefined, 'あなたのメールアドレスが未登録です');
   const r = await sendLogged(c.env, c.req.param('id'), { to: [me.email], subject: `【${c.env.APP_NAME}】テスト送信`, text: 'このメールは送信アカウントのテストです。\n' }, 'test'); return r.ok ? go(c, '/admin/mail', 'テストメールを送信しました') : go(c, '/admin/mail', undefined, '送信失敗: ' + r.error);
 });
-admin2.post('/admin/mail/templates', async (c) => { const f = await c.req.parseBody(); await c.env.DB.prepare('INSERT INTO mail_templates(id,name,subject,body,is_html) VALUES(?,?,?,?,?)').bind(uuid(), String(f.name).slice(0, 60), String(f.subject).slice(0, 200), String(f.body).slice(0, 20000), f.html ? 1 : 0).run(); return go(c, '/admin/mail', 'テンプレートを保存しました'); });
+admin2.post('/admin/mail/templates', async (c) => {
+  const f = await c.req.parseBody(), name = String(f.name ?? '').trim(), subject = String(f.subject ?? '').trim(), body = String(f.body ?? '');
+  if (!name || !subject || !body.trim()) return go(c, '/admin/mail#send', undefined, '名前・件名・本文を入力してください');
+  await c.env.DB.prepare('INSERT INTO mail_templates(id,name,subject,body,is_html) VALUES(?,?,?,?,?)').bind(uuid(), name.slice(0, 60), subject.slice(0, 200), body.slice(0, 20000), f.format === 'html' ? 1 : 0).run();
+  return go(c, '/admin/mail', 'テンプレートを保存しました');
+});
 admin2.post('/admin/mail/templates/:id/delete', async (c) => { await c.env.DB.prepare('DELETE FROM mail_templates WHERE id=?').bind(c.req.param('id')).run(); return go(c, '/admin/mail', '削除しました'); });
 admin2.post('/admin/mail/log/:id/retry', async (c) => { const r = await retryMail(c.env, Number(c.req.param('id'))); return r.ok ? go(c, '/admin/mail', '再送しました') : go(c, '/admin/mail', undefined, '再送失敗: ' + r.error); });
-const esc = (s: string) => s.replace(/[&<>"]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[x]!));
 admin2.post('/admin/mail/send', async (c) => {
-  const f = await c.req.parseBody({ all: true }), db = c.env.DB; let subject = String(f.subject ?? '').trim(), body = String(f.body ?? ''), isHtml = !!f.html;
-  if (f.tpl) { const t = await db.prepare('SELECT * FROM mail_templates WHERE id=?').bind(String(f.tpl)).first<any>(); if (t) { subject = subject || t.subject; body = body || t.body; isHtml = isHtml || !!t.is_html; } }
+  const f = await c.req.parseBody({ all: true }), db = c.env.DB; let subject = String(f.subject ?? '').trim(), body = String(f.body ?? ''), isHtml = f.format === 'html';
+  if (f.tpl) { const t = await db.prepare('SELECT * FROM mail_templates WHERE id=?').bind(String(f.tpl)).first<any>(); if (t) { subject = subject || t.subject; body = body || t.body; if (!String(f.body ?? '')) isHtml = !!t.is_html; } }
   if (!subject || !body) return go(c, '/admin/mail', undefined, '件名と本文を入力してください');
   const aud = String(f.audience); let targets: { id?: string; email: string | null; name: string }[] = [];
   if (aud === 'all') targets = (await db.prepare("SELECT id,email,display_name name FROM users WHERE status='active'").all<any>()).results;
@@ -364,8 +373,9 @@ admin2.post('/admin/mail/send', async (c) => {
   if (file instanceof File && file.size) { if (file.size > 2_000_000) return go(c, '/admin/mail', undefined, '添付ファイルは2MBまでです'); att = [{ filename: file.name, contentType: file.type || 'application/octet-stream', data: new Uint8Array(await file.arrayBuffer()) }]; }
   const account = String(f.account || '') || null;
   const render = (name: string) => {
-    const vars = { name: name || 'ご利用者' }; const txt = renderTemplate(body, vars);
-    return { subject: renderTemplate(subject, vars), ...(isHtml ? { html: renderTemplate(body, { name: esc(vars.name) }), text: txt.replace(/<[^>]+>/g, '') } : { text: txt }) };
+    const vars = { name: name || 'ご利用者', app: c.env.APP_NAME };
+    if (isHtml) return fillMail(subject, body, vars, siteUrl(c.env));
+    return { subject: renderTemplate(subject, vars), text: renderTemplate(body, vars) };
   };
   // 利用者にはサイト内の通知にも残す(直接入力したアドレスは、同じアドレスの利用者がいれば)
   const members = aud === 'custom'

@@ -11,6 +11,7 @@ import { admin2 } from './routes/admin2';
 import { sendDueNotices, runMailJobs } from './lib/notify';
 import { requests } from './routes/requests';
 import { notices } from './routes/notices';
+import { mailTemplates } from './routes/mailTemplates';
 import { pruneNotices } from './lib/notices';
 import { markArrived, notifyArrived } from './lib/requests';
 
@@ -40,6 +41,7 @@ app.route('/', admin);
 app.route('/', admin2);
 app.route('/', requests);
 app.route('/', notices);
+app.route('/', mailTemplates);
 app.notFound((c) => c.text('ページが見つかりません', 404));
 app.onError((err, c) => { console.error('unhandled', err); return c.text('サーバーエラーが発生しました', 500); });
 

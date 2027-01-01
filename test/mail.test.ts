@@ -166,6 +166,7 @@ describe('返却期限', () => {
   const run = async (t: Awaited<ReturnType<typeof setup>>, day: string) => { await sendDueNotices(t.env, day); await runMailJobs(t.env, 10); };
   it('3日前に1回、超過は翌日から週1回(月をまたいでも)', async () => {
     const t = await setup();
+    t.raw.exec("INSERT INTO settings(key,value) VALUES('overdue_mail','weekly')");
     t.raw.exec("INSERT INTO loans(id,item_id,user_id,due_date) VALUES('l','a','mem','2027-01-28')");
     const days: string[] = [];
     for (let d = Date.parse('2027-01-20'); d <= Date.parse('2027-02-13'); d += 86_400_000) {

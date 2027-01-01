@@ -109,6 +109,17 @@ dialog.dlg::backdrop{background:#10233799}
 .refetch input[type=checkbox]{width:auto;flex:none;margin-top:4px}
 .refetch>span{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
 .desc{white-space:pre-line;overflow-wrap:anywhere;max-width:44em;line-height:1.8}
+form.stack>*{min-width:0}
+.mailbody{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;font-weight:400}
+.mailbody>*{min-width:0}
+div.f{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;font-size:14px;min-width:0}
+.mailbody textarea{width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+.mailbody textarea[hidden],.mailbody .editorhost[hidden]{display:none}
+.mailbody .toastui-editor-defaultUI{background:#fff}
+.mailbody .toastui-editor-contents{font-size:15px}
+.mailpreview iframe{width:100%;height:520px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-top:8px}
+.mailpreview iframe[hidden]{display:none}
+.varchip{display:inline-block;margin:0 8px 4px 0;white-space:nowrap}
 .checkline{display:flex;align-items:center;gap:8px}
 .bulkfetch{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .bulkfetch [hidden]{display:none}
